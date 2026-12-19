@@ -12,6 +12,16 @@ export function todayKst(ms = Date.now()) {
   return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
 }
 
+export function todayKstDate(ms = Date.now()) {
+  return todayKst(ms);
+}
+
+export function addDaysDate(dateStr, deltaDays = 0) {
+  const { year, month, day } = parseDateParts(dateStr);
+  const d = new Date(Date.UTC(year, month - 1, day + Number(deltaDays || 0)));
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
 export function currentMonthKst(ms = Date.now()) {
   return todayKst(ms).slice(0, 7);
 }
