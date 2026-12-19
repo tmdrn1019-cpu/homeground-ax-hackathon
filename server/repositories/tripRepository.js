@@ -310,3 +310,204 @@ export function validateTripCompletion(db, tripRow, startIso, stopIso, odo1, odo
 
   return { flags, startPhoto, endPhoto, distance };
 }
+
+/**
+ * Read-only query: list completed trips that are not yet confirmed by admin (review != 'checked').
+ */
+export function listPendingReviewTrips(db, { month = null, vehicleId = null } = {}) {
+  const where = ["t.state = 'done'", "t.review != 'checked'"];
+  const params = [];
+
+  if (month) {
+    where.push('substr(t.start, 1, 7) = ?');
+    params.push(month);
+  }
+  if (vehicleId != null) {
+    where.push('t.vehicle = ?');
+    params.push(Number(vehicleId));
+  }
+
+  return db
+    .prepare(
+      `SELECT t.id, t.driver, t.vehicle, t.project, t.reservation,
+              t.origin, t.destination, t.state, t.start, t.stop,
+              t.odo1, t.odo2, t.km, t.review, t.flags, t.prev_arrival_odo,
+              v.plate, v.model, v.owner AS personal_owner
+       FROM trips t
+       JOIN vehicles v ON v.id = t.vehicle
+       WHERE ${where.join(' AND ')}
+       ORDER BY t.start DESC, t.id DESC`
+    )
+    .all(...params)
+    .map((row) => ({
+      ...row,
+      is_personal: row.personal_owner !== null,
+      flags_list: splitFlags(row.flags),
+    }));
+}
+
+function shiftDateYmd(ymd, deltaDays) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(ymd || ''));
+  if (!m) return null;
+  const dt = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays));
+  const y = dt.getUTCFullYear();
+  const mo = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${mo}-${d}`;
+}
+
+/**
+ * Read-only cross-check query for a single trip:
+ * - adjacent previous/next completed trips on the same vehicle (ODO continuity)
+ * - linked reservation and overlapping reservations on the same vehicle
+ * - nearby maintenance records (±3 days)
+ * - active photos and duplicate SHA hash matches within the same trip or across other trips
+ * Returns null if trip does not exist (never throws 404).
+ */
+export function getTripInvestigationData(db, tripId) {
+  const row = db
+    .prepare(
+      `SELECT t.*,
+              v.plate, v.model, v.owner AS personal_owner,
+              p.name AS project_name, p.code AS project_code
+       FROM trips t
+       JOIN vehicles v ON v.id = t.vehicle
+       LEFT JOIN projects p ON p.id = t.project
+       WHERE t.id = ?`
+    )
+    .get(Number(tripId));
+
+  if (!row) return null;
+
+  const trip = {
+    ...row,
+    is_personal: row.personal_owner !== null,
+    details: parseDetails(row.details),
+    flags_list: splitFlags(row.flags),
+  };
+
+  const prevTrip = trip.start
+    ? db
+        .prepare(
+          `SELECT id, vehicle, start, stop, odo1, odo2, km, review
+           FROM trips
+           WHERE vehicle = ? AND state = 'done' AND id != ?
+             AND (
+               (stop IS NOT NULL AND stop < ?)
+               OR (stop IS NOT NULL AND stop = ? AND id < ?)
+               OR (stop IS NULL AND start IS NOT NULL AND start < ?)
+             )
+           ORDER BY coalesce(stop, start) DESC, id DESC
+           LIMIT 1`
+        )
+        .get(trip.vehicle, trip.id, trip.start, trip.start, trip.id, trip.start) || null
+    : db
+        .prepare(
+          `SELECT id, vehicle, start, stop, odo1, odo2, km, review
+           FROM trips
+           WHERE vehicle = ? AND state = 'done' AND id < ?
+           ORDER BY id DESC
+           LIMIT 1`
+        )
+        .get(trip.vehicle, trip.id) || null;
+
+  const nextTrip = trip.stop || trip.start
+    ? db
+        .prepare(
+          `SELECT id, vehicle, start, stop, odo1, odo2, km, review
+           FROM trips
+           WHERE vehicle = ? AND state = 'done' AND id != ?
+             AND (
+               (start IS NOT NULL AND start > ?)
+               OR (start IS NOT NULL AND start = ? AND id > ?)
+             )
+           ORDER BY start ASC, id ASC
+           LIMIT 1`
+        )
+        .get(trip.vehicle, trip.id, trip.stop || trip.start, trip.stop || trip.start, trip.id) || null
+    : db
+        .prepare(
+          `SELECT id, vehicle, start, stop, odo1, odo2, km, review
+           FROM trips
+           WHERE vehicle = ? AND state = 'done' AND id > ?
+           ORDER BY id ASC
+           LIMIT 1`
+        )
+        .get(trip.vehicle, trip.id) || null;
+
+  const linkedReservation = trip.reservation != null
+    ? db
+        .prepare(
+          `SELECT id, vehicle, driver, start, stop, project, destination, cancelled
+           FROM reservations
+           WHERE id = ?`
+        )
+        .get(trip.reservation) || null
+    : null;
+
+  const overlappingReservations = trip.start && trip.stop
+    ? db
+        .prepare(
+          `SELECT id, vehicle, driver, start, stop, project, destination, cancelled
+           FROM reservations
+           WHERE vehicle = ?
+             AND cancelled = 0
+             AND id != coalesce(?, -1)
+             AND start < ?
+             AND stop > ?
+           ORDER BY start ASC, id ASC`
+        )
+        .all(trip.vehicle, trip.reservation ?? null, trip.stop, trip.start)
+    : [];
+
+  const tripYmd = (trip.start || '').slice(0, 10);
+  const fromDate = shiftDateYmd(tripYmd, -3);
+  const toDate = shiftDateYmd((trip.stop || trip.start || '').slice(0, 10), 3);
+  const nearbyMaintenance = fromDate && toDate
+    ? db
+        .prepare(
+          `SELECT id, vehicle_id, item_type, item_label, service_date, odo_at_service, cost, interval_km, memo
+           FROM maintenance_records
+           WHERE vehicle_id = ?
+             AND service_date >= ?
+             AND service_date <= ?
+           ORDER BY service_date ASC, id ASC`
+        )
+        .all(trip.vehicle, fromDate, toDate)
+    : [];
+
+  const photos = db
+    .prepare(
+      `SELECT id, trip, kind, sha, uploaded, captured, first_odo, confidence, reason, active
+       FROM trip_photos
+       WHERE trip = ? AND active = 1
+       ORDER BY id ASC`
+    )
+    .all(trip.id);
+
+  const uniqueShas = [...new Set(photos.map((p) => p.sha).filter(Boolean))];
+  const duplicatePhotosAcrossTrips = uniqueShas.length > 0
+    ? db
+        .prepare(
+          `SELECT id, trip, kind, sha, uploaded
+           FROM trip_photos
+           WHERE active = 1
+             AND trip != ?
+             AND sha IN (${uniqueShas.map(() => '?').join(', ')})
+           ORDER BY trip ASC, id ASC`
+        )
+        .all(trip.id, ...uniqueShas)
+    : [];
+
+  return {
+    trip,
+    prevTrip,
+    nextTrip,
+    linkedReservation,
+    overlappingReservations,
+    nearbyMaintenance,
+    photos,
+    duplicatePhotosAcrossTrips,
+    warnings: buildWarnings(trip, photos),
+  };
+}

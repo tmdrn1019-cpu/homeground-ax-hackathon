@@ -179,7 +179,7 @@ function sanitizeReceiptResult(raw, meta) {
 }
 
 export function getOcrConfig(override = {}) {
-  const requestedMode = (override.provider || process.env.OCR_PROVIDER || 'auto').toLowerCase();
+  const requestedMode = (override.provider || process.env.AI_PROVIDER || process.env.OCR_PROVIDER || 'auto').toLowerCase();
   const hasExplicitKey = Object.hasOwn(override, 'apiKey');
 
   const geminiKey = hasExplicitKey && requestedMode === 'gemini'
@@ -190,12 +190,12 @@ export function getOcrConfig(override = {}) {
     : (override.openaiApiKey ?? process.env.OPENAI_API_KEY ?? '');
   const localKey = hasExplicitKey && requestedMode === 'local'
     ? (override.apiKey ?? '')
-    : (override.localApiKey ?? process.env.LOCAL_LLM_API_KEY ?? '');
-  const localBaseUrl = String(override.localBaseUrl ?? process.env.LOCAL_LLM_BASE_URL ?? '').replace(/\/+$/, '');
+    : (override.localApiKey ?? process.env.LLM_KEY ?? process.env.LOCAL_LLM_API_KEY ?? '');
+  const localBaseUrl = String(override.localBaseUrl ?? process.env.LLM_BASE_URL ?? process.env.LOCAL_LLM_BASE_URL ?? '').replace(/\/+$/, '');
 
   const geminiModel = override.model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const openaiModel = override.openaiModel || override.model || process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
-  const localModel = override.localModel || override.model || process.env.LOCAL_LLM_MODEL || DEFAULT_LOCAL_LLM_MODEL;
+  const localModel = override.localModel || override.model || process.env.LLM_MODEL || process.env.LOCAL_LLM_MODEL || DEFAULT_LOCAL_LLM_MODEL;
 
   let provider = requestedMode;
   if (provider === 'auto') {
@@ -646,4 +646,214 @@ export function createOcrService(options = {}) {
     analyzeDashboard,
     analyzeReceipt,
   };
+}
+
+function toGeminiSchema(schema) {
+  if (!schema || typeof schema !== 'object') return undefined;
+  const typeMap = {
+    object: Type.OBJECT,
+    array: Type.ARRAY,
+    string: Type.STRING,
+    number: Type.NUMBER,
+    integer: Type.INTEGER,
+    boolean: Type.BOOLEAN,
+  };
+  const rawType = Array.isArray(schema.type) ? schema.type.find((t) => t !== 'null') : schema.type;
+  const out = {};
+  if (rawType && typeMap[rawType]) out.type = typeMap[rawType];
+  if (Array.isArray(schema.type) && schema.type.includes('null')) out.nullable = true;
+  if (schema.description) out.description = schema.description;
+  if (Array.isArray(schema.enum)) out.enum = schema.enum.filter((v) => v !== null);
+  if (schema.properties && typeof schema.properties === 'object') {
+    out.properties = Object.fromEntries(
+      Object.entries(schema.properties).map(([k, v]) => [k, toGeminiSchema(v)])
+    );
+  }
+  if (Array.isArray(schema.required)) out.required = schema.required;
+  if (schema.items) out.items = toGeminiSchema(schema.items);
+  return out;
+}
+
+function parseJsonObjectFromText(text) {
+  if (typeof text !== 'string' || !text.trim()) return null;
+  const cleaned = text.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
+  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+}
+
+/**
+ * Text-only structured JSON LLM call reusing getOcrConfig() provider selection.
+ * No automatic retries; enforces timeoutMs (default 30s).
+ */
+export async function generateTextJson({
+  systemPrompt,
+  userPrompt,
+  schemaName = 'structured_response',
+  jsonSchema,
+  geminiSchema,
+  timeoutMs = 30000,
+  configOverride = {},
+  fetchImpl,
+  geminiClientFactory,
+} = {}) {
+  const cfg = getOcrConfig(configOverride);
+
+  if (
+    cfg.provider === 'manual' ||
+    cfg.provider === 'mock' ||
+    (cfg.provider !== 'local' && !cfg.apiKey) ||
+    (cfg.provider === 'local' && !cfg.localBaseUrl)
+  ) {
+    return {
+      ok: false,
+      provider: cfg.provider,
+      model: cfg.model,
+      reason: 'MANUAL_REQUIRED',
+      data: null,
+    };
+  }
+
+  const fetchFn = fetchImpl || globalThis.fetch;
+  const controller = new AbortController();
+  let timedOut = false;
+  let timer = null;
+  const timeoutPromise = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort(new Error('TIMEOUT'));
+      reject(new Error('TIMEOUT'));
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  });
+
+  try {
+    const run = async () => {
+      if (cfg.provider === 'local') {
+        const url = cfg.localBaseUrl.endsWith('/chat/completions')
+          ? cfg.localBaseUrl
+          : `${cfg.localBaseUrl}/chat/completions`;
+        const headers = { 'Content-Type': 'application/json' };
+        if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
+        const body = {
+          model: cfg.model,
+          temperature: 0,
+          reasoning_effort: 'none',
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: userPrompt },
+          ],
+        };
+        if (jsonSchema) {
+          body.response_format = {
+            type: 'json_schema',
+            json_schema: {
+              name: schemaName,
+              strict: true,
+              schema: jsonSchema,
+            },
+          };
+        } else {
+          body.response_format = { type: 'json_object' };
+        }
+        const res = await fetchFn(url, {
+          method: 'POST',
+          headers,
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`LOCAL_LLM_HTTP_${res.status}`);
+        const payload = await res.json();
+        const content = payload?.choices?.[0]?.message?.content;
+        const parsed = parseJsonObjectFromText(content);
+        if (!parsed) return null;
+        return { ok: true, provider: 'local', model: cfg.model, data: parsed };
+      }
+
+      if (cfg.provider === 'openai') {
+        const res = await fetchFn(OPENAI_RESPONSES_URL, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${cfg.apiKey}`,
+          },
+          body: JSON.stringify({
+            model: cfg.model,
+            store: false,
+            instructions: systemPrompt,
+            input: [
+              {
+                role: 'user',
+                content: [{ type: 'input_text', text: userPrompt }],
+              },
+            ],
+            ...(jsonSchema
+              ? {
+                  text: {
+                    format: {
+                      type: 'json_schema',
+                      name: schemaName,
+                      strict: true,
+                      schema: jsonSchema,
+                    },
+                  },
+                }
+              : {}),
+          }),
+          signal: controller.signal,
+        });
+        if (!res.ok) throw new Error(`OPENAI_HTTP_${res.status}`);
+        const payload = await res.json();
+        const text = extractOpenAiOutputText(payload);
+        const parsed = parseJsonObjectFromText(text);
+        if (!parsed) return null;
+        return { ok: true, provider: 'openai', model: cfg.model, data: parsed };
+      }
+
+      // Gemini provider
+      const ai = typeof geminiClientFactory === 'function'
+        ? geminiClientFactory(cfg.apiKey)
+        : new GoogleGenAI({ apiKey: cfg.apiKey });
+      const resolvedGeminiSchema = geminiSchema || toGeminiSchema(jsonSchema);
+      const response = await ai.models.generateContent({
+        model: cfg.model,
+        contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
+        config: {
+          systemInstruction: systemPrompt,
+          responseMimeType: 'application/json',
+          ...(resolvedGeminiSchema ? { responseSchema: resolvedGeminiSchema } : {}),
+          temperature: 0,
+          abortSignal: controller.signal,
+        },
+      });
+      const parsed = parseJsonObjectFromText(response?.text || '');
+      if (!parsed) return null;
+      return { ok: true, provider: 'gemini', model: cfg.model, data: parsed };
+    };
+
+    const runPromise = run();
+    runPromise.catch(() => {});
+    const result = await Promise.race([runPromise, timeoutPromise]);
+    if (!result) {
+      return {
+        ok: false,
+        provider: cfg.provider,
+        model: cfg.model,
+        reason: 'INCOMPLETE_RESPONSE',
+        data: null,
+      };
+    }
+    return result;
+  } catch (err) {
+    return {
+      ok: false,
+      provider: cfg.provider,
+      model: cfg.model,
+      reason: timedOut || err?.name === 'AbortError' || err?.message === 'TIMEOUT' ? 'TIMEOUT' : 'API_ERROR',
+      error: err?.message || err?.name || 'Error',
+      data: null,
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }

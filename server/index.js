@@ -99,7 +99,7 @@ export async function createApp(options = {}) {
   apiRouter.use(createRoutePreview());
   apiRouter.use(createDomainRouter({ db, providers }));
   apiRouter.use(createMediaRouter({ db, ocr, uploadDir }));
-  apiRouter.use(createFinanceRouter({ db, templatesDir: options.templatesDir, fuelPrices }));
+  apiRouter.use(createFinanceRouter({ db, templatesDir: options.templatesDir, fuelPrices, llmConfig: options.ocrOptions }));
 
   apiRouter.use((_req, res) => {
     res.status(404).json({
