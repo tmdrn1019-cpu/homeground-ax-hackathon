@@ -272,3 +272,94 @@ textarea.dk-input { height: auto; min-height: 88px; padding: 12px 16px; resize: 
 @media (max-width: 900px) { .dk-op-spec-row { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .dk-check-row { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--title); cursor: pointer; }
 .dk-check-row input { width: 18px; height: 18px; accent-color: var(--primary); }
+
+/* AI 운영 도우미 — 운영 통계 페이지 상단 전체 폭 대화형 에이전트 섹션 */
+.dk-agent-section { gap: 14px; }
+.dk-agent-header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.dk-agent-head-left { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.dk-agent-title-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dk-agent-caps { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.dk-agent-cap-item { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 650; color: var(--title); }
+.dk-agent-cap-item .dk-badge { height: 22px; padding: 0 8px; font-size: 12px; }
+.dk-agent-cap-text { white-space: nowrap; }
+
+.dk-agent-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.dk-agent-chip {
+  all: unset; box-sizing: border-box; cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  height: 38px; padding: 0 13px; border-radius: 12px;
+  background: var(--fill); border: 1px solid var(--blue2);
+  font-size: 14px; font-weight: 650; color: var(--title);
+  transition: background .15s, color .15s, border-color .15s;
+}
+.dk-agent-chip.is-featured { background: var(--blue1); border-color: var(--primary); color: var(--primary); font-weight: 700; }
+.dk-agent-chip:hover:not(:disabled) { background: var(--blue1); color: var(--primary); border-color: var(--primary); }
+.dk-agent-chip:focus-visible { outline: 3px solid rgba(47,111,224,.30); outline-offset: 1px; }
+.dk-agent-chip:disabled { opacity: .6; cursor: not-allowed; }
+
+.dk-agent-thread {
+  position: relative;
+  display: flex; flex-direction: column; gap: 12px;
+  max-height: 440px; overflow-y: auto;
+  padding: 14px; border-radius: 14px;
+  background: rgba(237, 241, 246, 0.72); border: 1px solid var(--blue2);
+}
+.dk-chat-row { display: flex; width: 100%; }
+.dk-chat-row.is-user { justify-content: flex-end; }
+.dk-chat-row.is-assistant { justify-content: flex-start; }
+
+.dk-chat-bubble {
+  max-width: min(860px, 92%);
+  padding: 12px 16px; border-radius: 14px;
+  display: flex; flex-direction: column; gap: 10px;
+}
+.dk-chat-bubble.is-user {
+  background: var(--primary); color: #fff;
+  font-size: 14px; line-height: 21px; font-weight: 600;
+  word-break: keep-all;
+}
+.dk-chat-bubble.is-assistant {
+  background: rgba(248, 250, 254, 0.9); border: 1px solid var(--blue2);
+  color: var(--title);
+}
+.dk-chat-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dk-chat-sender { font-size: 13px; font-weight: 750; color: var(--primary); }
+.dk-chat-meta .dk-badge { height: 22px; padding: 0 8px; font-size: 12px; }
+.dk-agent-answer { margin: 0; font-size: 14px; line-height: 22px; color: var(--title); white-space: pre-line; word-break: keep-all; }
+
+.dk-agent-points-wrap { overflow-x: auto; border-radius: 12px; border: 1px solid rgba(191,211,246,0.75); }
+.dk-agent-points { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+.dk-agent-points th {
+  background: var(--band); color: var(--title); font-weight: 700;
+  text-align: left; padding: 7px 10px; white-space: nowrap;
+}
+.dk-agent-points th.is-right { text-align: right; }
+.dk-agent-points td { padding: 7px 10px; border-top: 1px solid rgba(191,211,246,0.5); vertical-align: middle; }
+.dk-agent-pt-label { color: var(--text); font-weight: 600; word-break: keep-all; min-width: 110px; }
+.dk-agent-pt-val { text-align: right; color: var(--title); font-weight: 700; word-break: keep-all; }
+.dk-agent-pt-src { text-align: right; white-space: nowrap; width: 1%; }
+.dk-agent-pt-src .dk-badge { height: 22px; padding: 0 7px; font-size: 11px; }
+
+.dk-agent-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.dk-agent-followups { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 2px; }
+.dk-agent-followup-btn { height: 34px; padding: 0 10px; font-size: 13px; background: var(--surface); }
+
+.dk-agent-tools {
+  border-top: 1px solid rgba(191,211,246,0.55); padding-top: 8px;
+  font-size: 12px; color: var(--muted);
+}
+.dk-agent-tools-summary { cursor: pointer; font-weight: 600; color: var(--muted); user-select: none; }
+.dk-agent-tools-summary:hover { color: var(--primary); }
+.dk-agent-tools-list { margin: 6px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; color: var(--text); }
+
+.dk-chat-typing { flex-direction: row; align-items: center; gap: 6px; padding: 10px 14px; }
+.dk-typing-dot {
+  width: 7px; height: 7px; border-radius: 999px; background: var(--primary);
+  animation: dk-agent-pulse 1.1s ease-in-out infinite;
+}
+.dk-typing-dot:nth-child(2) { animation-delay: 0.18s; }
+.dk-typing-dot:nth-child(3) { animation-delay: 0.36s; }
+@keyframes dk-agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.25; } }
+
+.dk-agent-form { display: flex; align-items: center; gap: 8px; }
+.dk-agent-input { flex: 1 1 auto; min-width: 0; background-image: none; padding: 0 14px; }

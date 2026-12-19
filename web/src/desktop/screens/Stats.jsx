@@ -31,7 +31,11 @@ export default function Stats() {
   const { api, vehicles, vehicleMap, userMap, toast } = useDesktop();
   const [month, setMonth] = useState(() => todayKst().slice(0, 7));
   const [vehicleFilter, setVehicleFilter] = useState(null);
-  const [view, setView] = useState('summary'); // 'summary' (S40) | 'compare' (S50) | 'monthly-cost' | 'dispatch' | 'detail' (S51)
+  const [view, setView] = useState(() => { // AI 에이전트 화면의 '월간 운영비/배차 비교' 버튼이 넘긴 탭
+    const v = sessionStorage.getItem('drive_stats_view_v1');
+    sessionStorage.removeItem('drive_stats_view_v1');
+    return v || 'summary';
+  }); // 'summary' (S40) | 'compare' (S50) | 'monthly-cost' | 'dispatch' | 'detail' (S51)
   const [detailVehicleId, setDetailVehicleId] = useState(null);
 
   // 월간 운영비 · 배차 비교 전용 상태

@@ -7,6 +7,7 @@ import { AppError, assertCond } from '../utils/errors.js';
 import { nowKst, parseDateOrThrow, parseMonthOrThrow } from '../utils/time.js';
 import { generateCorporateWorkbook, generatePersonalWorkbook } from './excel.js';
 import { createFuelPriceService } from '../services/fuelPrices.js';
+import { createFinanceAgentService } from '../services/financeAgent.js';
 
 function parsePositiveInt(value, fieldName) {
   const n = Number(value);
@@ -31,9 +32,21 @@ function requireText(value, fieldName) {
   return value.trim();
 }
 
-export function createRouter({ db, templatesDir = process.env.TEMPLATES_DIR, fuelPrices } = {}) {
+export function createRouter({ db, templatesDir = process.env.TEMPLATES_DIR, fuelPrices, financeAgent, llmConfig } = {}) {
   const router = express.Router();
   const fuelPriceSvc = fuelPrices || createFuelPriceService();
+  const financeAgentSvc = financeAgent || createFinanceAgentService({ db, fuelPrices: fuelPriceSvc, configOverride: llmConfig || {} });
+
+  // ---------------- Finance AI Agent Chat (Read-only) ----------------
+  router.post('/agent/finance/chat', async (req, res, next) => {
+    try {
+      requireAdmin(req.actor);
+      const result = await financeAgentSvc.chat(req.body);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // ---------------- Real-time Fuel Prices (Opinet Open API) ----------------
   router.get('/fuel-prices', async (req, res, next) => {
