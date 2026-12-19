@@ -27,7 +27,7 @@ test('예약 겹침 409 SLOT_TAKEN, 맞닿음은 허용, 대안 계산', async (
   const s = createMockServer();
   const c = s.client(STAFF);
   const body = { vehicle: 1, start: '2026-12-19T11:00:00+09:00', stop: '2026-12-19T13:00:00+09:00', project: 1, destination: '판교' };
-  await assert.rejects(c.post('/reservations', body), { status: 409, detail: 'DRIVER_BUSY' });
+  await assert.rejects(c.post('/reservations', body), { status: 409, detail: 'SLOT_TAKEN' });
   await assert.rejects(s.client(OTHER).post('/reservations', body), { status: 409, detail: 'SLOT_TAKEN' });
   const ok = await c.post('/reservations', { ...body, start: '2026-12-19T14:00:00+09:00', stop: '2026-12-19T15:00:00+09:00' });
   assert.ok(ok.id);
@@ -36,6 +36,8 @@ test('예약 겹침 409 SLOT_TAKEN, 맞닿음은 허용, 대안 계산', async (
   assert.equal(new Date(slot.start).toISOString(), new Date('2026-12-19T15:00:00+09:00').toISOString());
   const vehicles = await c.get('/vehicles');
   assert.ok(freeVehicles(list, vehicles, body.start, body.stop, 1).some((v) => v.id === 3));
+  // 같은 시간이라도 다른 차량은 예약 가능
+  assert.ok((await c.post('/reservations', { ...body, vehicle: 3 })).id);
 });
 
 test('타인 예약 변경·취소는 403, 관리자는 취소 가능', async () => {

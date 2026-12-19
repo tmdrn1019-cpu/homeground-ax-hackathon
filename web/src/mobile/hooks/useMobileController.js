@@ -141,10 +141,10 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
   const initialDeepLink = useMemo(() => readInitialScreenFromLocation(), []);
   const savedSession = useMemo(() => loadSession(), []);
 
-  // Open without login directly onto Mobile Home (S02); S01 remains accessible via header chip / #S01
+  // 새 탭은 사내 SSO 로그인(S01)부터, 이 탭에서 이미 로그인했으면 홈(S02)으로. S01에서 로그인 없이 직원 선택도 가능.
   const [screen, setScreenRaw] = useState(() => {
     if (initialDeepLink) return initialDeepLink;
-    return 'S02';
+    return savedSession?.actorId ? 'S02' : 'S01';
   });
   const [returnScreen, setReturnScreen] = useState('S02');
   const [nowIso, setNowIso] = useState(() => nowKstIso());
@@ -720,8 +720,8 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     [api],
   );
 
-  const confirmActor = useCallback(async () => {
-    const chosen = users.find((u) => Number(u.id) === Number(pendingActorId)) || users[0];
+  const confirmActor = useCallback(async (picked) => {
+    const chosen = picked || users.find((u) => Number(u.id) === Number(pendingActorId)) || users[0];
     if (!chosen) {
       showToast('직원을 선택해 주세요.');
       return;
@@ -948,10 +948,6 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       const start = toKstIso(reserveForm.date, reserveForm.startTime);
       const stop = toKstIso(reserveForm.date, reserveForm.stopTime);
       setReserveForm((prev) => ({ ...prev, vehicleId: vehicleItem.id }));
-      if (findSlotConflict(reservations, { driver: actor?.id, start, stop })) {
-        setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
-        return;
-      }
       if (!vehicleItem.available) {
         const duration = Math.max(1, Math.round(getDurationHours(start, stop)));
         const preferFromHour = Number(reserveForm.startTime.slice(0, 2)) || 9;
@@ -1034,28 +1030,6 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       }
       const duration = Math.max(1, Math.round(getDurationHours(start, stop)));
       const preferFromHour = Number(String(nextForm.startTime || '09:00').slice(0, 2)) || 9;
-
-      const driverConflict = findSlotConflict(list, {
-        driver: actor?.id,
-        start,
-        stop,
-      });
-      if (driverConflict) {
-        const bookedCar = vehicleById(driverConflict.vehicle);
-        const carText = bookedCar ? ` (${bookedCar.shortModel || bookedCar.model})` : '';
-        return {
-          kind: 'driver',
-          message: `이미 ${formatTimeHHMM(driverConflict.start)}–${formatTimeHHMM(driverConflict.stop)}${carText} 예약이 있습니다. 다른 시간대를 선택해 주세요.`,
-          alternativeSlot: suggestAlternativeSlot(list, {
-            vehicle: targetVehicleId,
-            driver: actor?.id,
-            date: nextForm.date,
-            durationHours: duration,
-            preferFromHour,
-          }),
-          alternativeVehicles: [],
-        };
-      }
 
       const conflict = findSlotConflict(list, {
         vehicle: targetVehicleId,
@@ -1312,28 +1286,6 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       const dur = Math.max(1, Math.round(getDurationHours(start, stop)));
       const preferFromHour = Number(String(formVal.startTime || '09:00').slice(0, 2)) || 9;
 
-      const driverConflict = findSlotConflict(list, {
-        driver: target.driver,
-        start,
-        stop,
-        excludeId: target.id,
-      });
-      if (driverConflict) {
-        return {
-          kind: 'driver',
-          message: `이미 ${formatTimeHHMM(driverConflict.start)}–${formatTimeHHMM(driverConflict.stop)} 예약이 있습니다. 기존 예약은 유지됩니다.`,
-          alternativeSlot: suggestAlternativeSlot(list, {
-            vehicle: vehicleId,
-            driver: target.driver,
-            date: formVal.date,
-            durationHours: dur,
-            excludeId: target.id,
-            preferFromHour,
-            skipStart: target.start,
-          }),
-          alternativeVehicles: [],
-        };
-      }
       const conflict = findSlotConflict(list, {
         vehicle: vehicleId,
         start,

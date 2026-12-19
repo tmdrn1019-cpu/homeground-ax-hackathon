@@ -237,13 +237,18 @@ test('Reservation concurrency, rollback on failed PUT, boundary slots, cancel & 
     const winnerUser = sorted[0].data.driver;
     const otherUser = winnerUser === 1 ? 2 : 1;
 
-    for (const vehicle of [slot.vehicle, sorted[1].data.alternatives.otherVehicles[0].id]) {
-      const duplicate = await srv.req('/reservations', {
-        method: 'POST', user: winnerUser, body: { ...slot, vehicle, start: '2026-12-19T10:00:00+09:00' },
-      });
-      assert.equal(duplicate.status, 409);
-      assert.equal(duplicate.data.code, 'DRIVER_BUSY');
-    }
+    // 같은 차량은 409 SLOT_TAKEN, 다른 차량은 같은 시간이라도 예약 가능
+    const sameCar = await srv.req('/reservations', {
+      method: 'POST', user: winnerUser, body: { ...slot, start: '2026-12-19T10:00:00+09:00' },
+    });
+    assert.equal(sameCar.status, 409);
+    assert.equal(sameCar.data.code, 'SLOT_TAKEN');
+    const otherCar = await srv.req('/reservations', {
+      method: 'POST', user: winnerUser,
+      body: { ...slot, vehicle: sorted[1].data.alternatives.otherVehicles[0].id, start: '2026-12-19T10:00:00+09:00' },
+    });
+    assert.equal(otherCar.status, 200);
+    await srv.req(`/reservations/${otherCar.data.id}`, { method: 'DELETE', user: winnerUser });
 
     // Adjacent boundary slot [12:00, 14:00) is allowed
     const adj = await srv.req('/reservations', {
@@ -366,7 +371,7 @@ test('Return issue report is saved on finish, flagged as ISSUE_REPORTED for admi
   }
 });
 
-test('Reservation fallback: DRIVER_BUSY & SLOT_TAKEN return alternativeSlot avoiding both vehicle and driver overlaps', async () => {
+test('Reservation overlap is per vehicle: same driver can book another car at the same time; SLOT_TAKEN returns alternatives', async () => {
   const srv = await startTestServer();
   try {
     const vehiclesRes = await srv.req('/vehicles', { user: 1 });
@@ -374,88 +379,28 @@ test('Reservation fallback: DRIVER_BUSY & SLOT_TAKEN return alternativeSlot avoi
     assert.ok(corpCars.length >= 2, 'need at least 2 corporate vehicles');
     const carA = corpCars[0].id;
     const carB = corpCars[1].id;
+    const book = (user, vehicle, start, stop) =>
+      srv.req('/reservations', {
+        method: 'POST',
+        user,
+        body: { vehicle, start, stop, project: 1, destination: '판교' },
+      });
 
-    // User 1 books carA from 09:00 to 11:00
-    const r1 = await srv.req('/reservations', {
-      method: 'POST',
-      user: 1,
-      body: {
-        vehicle: carA,
-        start: '2026-12-21T09:00:00+09:00',
-        stop: '2026-12-21T11:00:00+09:00',
-        project: 1,
-        destination: '판교',
-      },
-    });
-    assert.equal(r1.status, 200);
+    // User 1 books carA 09-11, then carB at the same time -> allowed (different vehicle)
+    assert.equal((await book(1, carA, '2026-12-21T09:00:00+09:00', '2026-12-21T11:00:00+09:00')).status, 200);
+    assert.equal((await book(1, carB, '2026-12-21T09:00:00+09:00', '2026-12-21T11:00:00+09:00')).status, 200);
 
-    // User 2 books carB from 11:00 to 13:00
-    const r2 = await srv.req('/reservations', {
-      method: 'POST',
-      user: 2,
-      body: {
-        vehicle: carB,
-        start: '2026-12-21T11:00:00+09:00',
-        stop: '2026-12-21T13:00:00+09:00',
-        project: 1,
-        destination: '수원',
-      },
-    });
-    assert.equal(r2.status, 200);
-
-    // User 1 tries to book carB from 09:00 to 11:00 -> 409 DRIVER_BUSY
-    // Nearest free slot for User 1 on carB must skip BOTH 09:00-11:00 (user 1 busy) AND 11:00-13:00 (carB busy) -> 13:00-15:00!
-    const driverBusy = await srv.req('/reservations', {
-      method: 'POST',
-      user: 1,
-      body: {
-        vehicle: carB,
-        start: '2026-12-21T09:00:00+09:00',
-        stop: '2026-12-21T11:00:00+09:00',
-        project: 1,
-        destination: '강남',
-      },
-    });
-    assert.equal(driverBusy.status, 409);
-    assert.equal(driverBusy.data.code, 'DRIVER_BUSY');
-    assert.ok(driverBusy.data.conflict);
-    assert.equal(driverBusy.data.alternativeSlot.start, '2026-12-21T13:00:00+09:00');
-    assert.equal(driverBusy.data.alternativeSlot.stop, '2026-12-21T15:00:00+09:00');
-    assert.deepEqual(driverBusy.data.alternativeVehicles, []);
-
-    // Applying the server-suggested alternativeSlot succeeds in 1 tap!
-    const bookedAlt = await srv.req('/reservations', {
-      method: 'POST',
-      user: 1,
-      body: {
-        vehicle: carB,
-        start: driverBusy.data.alternativeSlot.start,
-        stop: driverBusy.data.alternativeSlot.stop,
-        project: 1,
-        destination: '강남',
-      },
-    });
-    assert.equal(bookedAlt.status, 200);
-
-    // User 2 tries carA from 09:00-11:00 -> 409 SLOT_TAKEN with driverName + alternativeSlot + alternativeVehicles
-    const slotTaken = await srv.req('/reservations', {
-      method: 'POST',
-      user: 2,
-      body: {
-        vehicle: carA,
-        start: '2026-12-21T09:00:00+09:00',
-        stop: '2026-12-21T11:00:00+09:00',
-        project: 1,
-        destination: '용인',
-      },
-    });
+    // User 2 tries carA 09-11 -> 409 SLOT_TAKEN with driverName and nearest slot on carA (11:00-13:00)
+    const slotTaken = await book(2, carA, '2026-12-21T09:00:00+09:00', '2026-12-21T11:00:00+09:00');
     assert.equal(slotTaken.status, 409);
     assert.equal(slotTaken.data.code, 'SLOT_TAKEN');
     assert.ok(slotTaken.data.conflict.driverName);
-    assert.ok(slotTaken.data.alternativeVehicles.some((v) => v.id === carB));
-    // Nearest slot for user 2 on carA must skip 09-11 (carA busy) AND 11-13 (user 2 busy!) -> 13:00-15:00!
-    assert.equal(slotTaken.data.alternativeSlot.start, '2026-12-21T13:00:00+09:00');
-    assert.equal(slotTaken.data.alternativeSlot.stop, '2026-12-21T15:00:00+09:00');
+    assert.ok(!slotTaken.data.alternativeVehicles.some((v) => v.id === carB));
+    assert.equal(slotTaken.data.alternativeSlot.start, '2026-12-21T11:00:00+09:00');
+    assert.equal(slotTaken.data.alternativeSlot.stop, '2026-12-21T13:00:00+09:00');
+
+    // Applying the suggested slot succeeds in 1 tap
+    assert.equal((await book(2, carA, slotTaken.data.alternativeSlot.start, slotTaken.data.alternativeSlot.stop)).status, 200);
   } finally {
     await srv.stop();
   }
