@@ -11,3 +11,6 @@
 # 빌드/의존성
 node_modules/
 dist/
+# 주최 측 제공 안내 문서 (사내 주소 포함)
+/사내_LLM_API_학생_안내.md
+/enscape_design_guide.md
