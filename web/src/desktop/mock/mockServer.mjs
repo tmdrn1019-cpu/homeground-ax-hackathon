@@ -93,6 +93,23 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
         const s = (q.get('q') || '').toLowerCase();
         return db.projects.filter((p) => (p.name + p.code).toLowerCase().includes(s));
       }
+      case 'GET /fuel-prices':
+        return {
+          provider: 'opinet',
+          live: false,
+          configured: false,
+          cached: false,
+          sido: q.get('sido') || '00',
+          regionName: '전국 평균',
+          tradeDate: '2026-12-19',
+          sourceLabel: '오피넷 API 키 미설정 · 최근 공시 참고가',
+          prices: { gasoline: 1834, diesel: 1824, lpg: 1050, hybrid: 1834, ev: 340 },
+          exactPrices: { gasoline: 1833.5, diesel: 1824.2, lpg: 1050.0, ev: 340 },
+          diffs: { gasoline: -18.7, diesel: -15.9, lpg: 0 },
+          regions: [{ code: '00', name: '전국 평균' }, { code: '01', name: '서울' }, { code: '02', name: '경기' }],
+          setupUrl: 'https://www.opinet.co.kr/user/custapi/custApiInfo.do',
+          error: null,
+        };
       case 'GET /vehicles':
         return db.vehicles.filter((v) => v.active && (v.owner == null || v.owner === u.id || u.role === 'admin')).map(clone);
       case 'POST /vehicles': {
