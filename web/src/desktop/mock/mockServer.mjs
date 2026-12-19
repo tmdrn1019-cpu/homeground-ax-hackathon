@@ -2,10 +2,13 @@
 // createDrive(userId)와 같은 인터페이스(call/get/post/put/patch/remove/upload)를 돌려준다.
 // /maintenance 는 계약에 없는 제안 경로다 (drive-kit/progress/T2.md 요청 참고).
 import { createSeed, computeFlags } from './seed.mjs';
+import { freeVehicles, nearestFreeSlot } from '../lib/model.mjs';
 
 const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 
-function fail(status, detail) { throw Object.assign(new Error(detail), { status, detail }); }
+function fail(status, detail, extra) {
+  throw Object.assign(new Error(detail), { status, detail }, extra || {});
+}
 const clone = (x) => JSON.parse(JSON.stringify(x));
 // 서버(AwareDatetime)처럼 시간대 없는 값이나 잘못된 날짜는 422
 const kst = (d) => {
@@ -56,7 +59,7 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
     const day = q.get('day');
     if (day) rows = rows.filter((t) => Number(t.start.slice(8, 10)) === Number(day));
     need(rows.length, 'EMPTY', 404);
-    need(rows.length <= (corp ? 27 : 71), 'SPLIT_PERIOD', 409);
+    if (!corp) need(rows.length <= 71, 'SPLIT_PERIOD', 409);
     if (!corp) need(new Set(rows.map((t) => db.expenses.find((e) => e.trip === t.id).rate)).size === 1, 'MIXED_RATES', 409);
     // 실제 xlsx 생성은 서버(T5) 담당. Mock은 표시용 빈 파일.
     return new Blob([`MOCK ${kind} ${month} rows=${rows.length}`], { type: XLSX });
@@ -156,9 +159,27 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
         need(v && v.active && v.owner == null, 'NOT_FOUND', 404);
         const a = kst(body.start); const z = kst(body.stop);
         need(a < z, 'TIME');
-        need(!db.reservations.some(r => !r.cancelled && r.driver === driver && r.start < z && r.stop > a && r.id !== (editing ? Number(id) : -1)), 'DRIVER_BUSY', 409);
-        const clash = db.reservations.some((r) => !r.cancelled && r.vehicle === body.vehicle && r.start < z && r.stop > a && r.id !== (editing ? Number(id) : -1));
-        need(!clash, 'SLOT_TAKEN', 409);
+        const excludeId = editing ? Number(id) : -1;
+        need(!db.reservations.some((r) => !r.cancelled && r.driver === driver && r.start < z && r.stop > a && r.id !== excludeId), 'DRIVER_BUSY', 409);
+        const clashRow = db.reservations.find((r) => !r.cancelled && r.vehicle === body.vehicle && r.start < z && r.stop > a && r.id !== excludeId);
+        if (clashRow) {
+          const driverUser = db.users.find((x) => x.id === clashRow.driver);
+          const rawSlot = nearestFreeSlot(db.reservations, body.vehicle, a, z, editing ? Number(id) : undefined);
+          const alternativeSlot = rawSlot ? { start: kst(rawSlot.start), stop: kst(rawSlot.stop) } : null;
+          const alternativeVehicles = freeVehicles(db.reservations, db.vehicles.filter((x) => x.active), a, z, body.vehicle).map(clone);
+          fail(409, 'SLOT_TAKEN', {
+            conflict: {
+              id: clashRow.id,
+              vehicle: clashRow.vehicle,
+              driver: clashRow.driver,
+              driverName: driverUser?.name || null,
+              start: clashRow.start,
+              stop: clashRow.stop,
+            },
+            alternativeSlot,
+            alternativeVehicles,
+          });
+        }
         const row = { vehicle: body.vehicle, driver, start: a, stop: z, project: body.project, destination: body.destination.trim() };
         if (!editing) { const r = { id: ids(db.reservations), ...row, cancelled: 0 }; db.reservations.push(r); return { id: r.id }; }
         Object.assign(db.reservations.find((x) => x.id === Number(id)), row);
@@ -208,6 +229,48 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
         const next = trip(u, id);
         db.edits.push({ id: db.edits.length + 1, trip: t.id, actor: u.id, prior: JSON.stringify(t), new: JSON.stringify(next), reason: body.reason.trim(), ts: kst(Date.now()) });
         return next;
+      }
+      case 'POST /reviews/:id': {
+        need(id === 'batch', 'NOT_FOUND', 404);
+        admin(u);
+        let targetIds = null;
+        const rawBatchIds = body?.tripIds !== undefined ? body.tripIds : body?.ids;
+        if (rawBatchIds !== undefined && rawBatchIds !== null) {
+          need(Array.isArray(rawBatchIds), 'VALIDATION');
+          const seen = new Set();
+          targetIds = [];
+          for (const rawId of rawBatchIds) {
+            need(Number.isInteger(rawId) && rawId > 0, 'VALIDATION');
+            if (!seen.has(rawId)) {
+              seen.add(rawId);
+              targetIds.push(rawId);
+            }
+          }
+        }
+        let reason = '일괄 확인';
+        if (body?.reason !== undefined && body?.reason !== null) {
+          need(typeof body.reason === 'string', 'VALIDATION');
+          if (body.reason.trim()) reason = body.reason.trim();
+        }
+        const rowsToInspect = targetIds !== null
+          ? targetIds.map((tid) => ({ id: tid, row: db.trips.find((x) => x.id === tid) || null }))
+          : db.trips.filter((x) => x.state === 'done' && x.review === 'pending').map((row) => ({ id: row.id, row }));
+        const confirmed = [];
+        const skipped = [];
+        const ts = kst(Date.now());
+        for (const { id: tid, row } of rowsToInspect) {
+          if (!row) { skipped.push({ id: tid, reason: 'NOT_FOUND' }); continue; }
+          if (row.state !== 'done') { skipped.push({ id: row.id, reason: 'NOT_DONE' }); continue; }
+          if (row.review !== 'pending') { skipped.push({ id: row.id, reason: 'NOT_PENDING' }); continue; }
+          if ((row.flags || '').trim() !== '') { skipped.push({ id: row.id, reason: 'HAS_FLAGS' }); continue; }
+          const prior = { ...clone(row), details: JSON.parse(row.details || '{}') };
+          row.review = 'checked';
+          row.version += 1;
+          const next = { ...clone(row), details: JSON.parse(row.details || '{}') };
+          db.edits.push({ id: db.edits.length + 1, trip: row.id, actor: u.id, prior: JSON.stringify(prior), new: JSON.stringify(next), reason, ts });
+          confirmed.push(row.id);
+        }
+        return { confirmed, skipped };
       }
       case 'GET /photos/:id': {
         const p = db.photos.find((x) => x.id === Number(id));

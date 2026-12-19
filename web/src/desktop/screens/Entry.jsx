@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import { useDesktop, PageHead, Panel, Button, Field, Input, Notice, Loading, ErrorBox, Badge, KV } from '../ui.jsx';
 
-export default function Entry({ fixedActor, onEnter }) {
+export default function Entry({ fixedActor, onEnter, onMobile }) {
   const { api } = useDesktop();
   const [q, setQ] = useState('');
   const [users, setUsers] = useState(null);
@@ -23,7 +23,25 @@ export default function Entry({ fixedActor, onEnter }) {
 
   return (
     <>
-      <PageHead title="사용할 화면을 선택하세요" icon="doc" />
+      <PageHead
+        title="사용할 화면을 선택하세요"
+        icon="doc"
+        actions={(
+          <a
+            href="/m"
+            className="dk-btn dk-btn-secondary"
+            style={{ height: 38, textDecoration: 'none' }}
+            onClick={(e) => {
+              if (onMobile) {
+                e.preventDefault();
+                onMobile();
+              }
+            }}
+          >
+            모바일 화면 (/m)
+          </a>
+        )}
+      />
       {!fixedActor && (
         <Panel>
           <Field label="이름 또는 부서 검색" icon="search">

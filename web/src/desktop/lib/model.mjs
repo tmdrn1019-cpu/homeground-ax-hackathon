@@ -6,17 +6,26 @@ export const REVIEW = {
 };
 
 export const FLAG_LABEL = {
+  EDITED: 'AI·최종 불일치',
+  SAME_PHOTO: '동일 사진',
   ZERO: '0 km',
-  SAME_PHOTO: '사진 중복',
-  MANUAL: '수기 입력',
-  EDITED: '직원 수정',
-  GAP: '직전 반납값 불일치',
-  CONTINUITY_MISMATCH: '직전 반납값 불일치',
-  LOW_CONFIDENCE: 'AI 신뢰도 낮음',
-  LARGE_JUMP: '장거리 급증',
-  EXIF_MISSING: '촬영시각 미확인',
+  MANUAL: '직접 입력',
+  LOW_CONFIDENCE: 'AI 확인 필요',
+  GAP: '직전 도착 불일치',
+  ODO_GAP: '직전 도착 불일치',
+  CONTINUITY_MISMATCH: '직전 도착 불일치',
+  BIG_JUMP: '과다 주행거리',
+  LARGE_JUMP: '과다 주행거리',
+  EXIF_MISSING: 'EXIF 시각 미확인',
+  DUPLICATE_TRIP: '중복 운행',
+  REVERSED: '역전 오류',
   ISSUE_REPORTED: '차량 이상 보고',
 };
+
+const DANGER_FLAGS = new Set(['SAME_PHOTO', 'ZERO', 'REVERSED', 'DUPLICATE_TRIP', 'ISSUE_REPORTED']);
+export function flagTone(flag) {
+  return DANGER_FLAGS.has(flag) ? 'danger' : 'warning';
+}
 
 export const ERROR_TEXT = {
   DRIVER_BUSY: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.',
@@ -26,13 +35,21 @@ export const ERROR_TEXT = {
   REVERSED: '도착 값이 출발보다 작거나 도착 시각이 출발보다 이릅니다.',
   MONTH_CHANGE: '다른 달로 옮길 수 없습니다.',
   FORBIDDEN: '권한이 없습니다.',
+  UNAUTHORIZED: '사용자를 먼저 선택해 주세요.',
   NOT_FOUND: '대상을 찾을 수 없습니다.',
   BUSY: '예약이나 진행 중인 운행이 있어 삭제할 수 없습니다.',
+  VEHICLE_BUSY: '이미 운행 중인 차량입니다.',
   IN_USE: '이미 운행에 연결된 예약은 바꿀 수 없습니다.',
   TIME: '종료 시각은 시작보다 늦어야 합니다.',
   INVALID_CAR: '차량 정보를 확인해 주세요.',
+  DUPLICATE_PLATE: '이미 등록된 차량번호입니다.',
   EMPTY: '내보낼 운행이 없습니다.',
   VEHICLE_REQUIRED: '차량을 선택해 주세요.',
+  PHOTO_REQUIRED: '계기판 사진을 먼저 등록해 주세요.',
+  ACK_REQUIRED: '0 km 운행 또는 동일 사진 확인이 필요합니다.',
+  LOW_CONFIDENCE_ACK_REQUIRED: 'AI 신뢰도가 낮아 재촬영 또는 직접 확인이 필요합니다.',
+  ALREADY_SUBMITTED: '이미 경비가 등록된 운행입니다.',
+  EXPENSE_ALREADY_SUBMITTED: '이미 경비가 등록된 운행입니다.',
   TEMPLATE_MISSING: '엑셀 양식 파일이 서버에 없습니다.',
   SPLIT_PERIOD: '한 파일에 들어갈 건수를 넘었습니다. 기간을 나눠 주세요.',
   MIXED_RATES: '단가가 다른 운행이 섞여 있습니다. 기간을 나눠 주세요.',

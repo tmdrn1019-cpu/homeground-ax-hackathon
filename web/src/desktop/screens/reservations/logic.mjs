@@ -100,7 +100,7 @@ export function formatConflictMessage(conflicts, userMap, requestStartIso = null
   if (!conflicts || !conflicts.length) return '같은 시간에 이미 예약이 있습니다.';
   const sorted = conflicts.slice().sort((a, b) => new Date(a.start) - new Date(b.start));
   const first = sorted[0];
-  const name = userMap?.get?.(first.driver)?.name || `직원 #${first.driver}`;
+  const name = userMap?.get?.(first.driver)?.name || first.driverName || first.driver_name || `직원 #${first.driver}`;
   const baseDay = requestStartIso ? dayKey(requestStartIso) : dayKey(first.start);
   const startLabel = formatHourLabel(first.start, baseDay);
   const extra = sorted.length > 1 ? ` (외 ${sorted.length - 1}건)` : '';
@@ -203,6 +203,63 @@ export function computeConflictInfo(
   const nearestSlot = rawSlot ? { start: toKstIso(rawSlot.start), stop: toKstIso(rawSlot.stop) } : null;
   const altVehicles = freeVehicles(reservations, vehicles, startIso, stopIso, vehicleId);
   return { kind: 'vehicle', driverConflicts: [], conflicts, nearestSlot, altVehicles };
+}
+
+function normalizeServerSlot(slot) {
+  if (!slot || !slot.start || !slot.stop) return null;
+  const start = toKstIso(slot.start) || slot.start;
+  const stop = toKstIso(slot.stop) || slot.stop;
+  return { start, stop };
+}
+
+// 서버 409 SLOT_TAKEN / DRIVER_BUSY 응답의 alternativeSlot / alternativeVehicles를 우선 사용하고, 없을 때만 클라이언트 계산으로 폴백한다.
+export function resolveServerConflict(
+  err,
+  freshReservations,
+  vehicles,
+  { vehicleId, driverId = null, startIso, stopIso, excludeId = null },
+) {
+  const errCode = err?.code || err?.detail;
+  const fallback = computeConflictInfo(freshReservations, vehicles, {
+    vehicleId,
+    driverId,
+    startIso,
+    stopIso,
+    excludeId,
+  });
+
+  const serverConflict = err?.conflict ?? err?.data?.conflict ?? err?.data?.alternatives?.conflict ?? null;
+  const serverSlot = err?.alternativeSlot ?? err?.data?.alternativeSlot ?? err?.data?.alternatives?.nearestSlot ?? null;
+  const serverVehicles = err?.alternativeVehicles ?? err?.data?.alternativeVehicles ?? err?.data?.alternatives?.otherVehicles ?? null;
+  const kind = fallback.kind || (errCode === 'DRIVER_BUSY' ? 'driver' : 'vehicle');
+
+  const driverConflicts = fallback.driverConflicts.length > 0
+    ? fallback.driverConflicts
+    : (kind === 'driver' && serverConflict ? [serverConflict] : []);
+
+  const conflicts = fallback.conflicts.length > 0
+    ? fallback.conflicts
+    : (kind !== 'driver' && serverConflict ? [serverConflict] : []);
+
+  const nearestSlot = normalizeServerSlot(serverSlot) ?? fallback.nearestSlot;
+
+  let altVehicles = kind === 'driver' ? [] : fallback.altVehicles;
+  if (kind !== 'driver' && Array.isArray(serverVehicles)) {
+    const byId = new Map((vehicles || []).map((v) => [v.id, v]));
+    altVehicles = serverVehicles.map((v) => {
+      const known = byId.get(v.id);
+      return known ? { ...known, ...v } : v;
+    });
+  }
+
+  return {
+    kind,
+    driverConflicts,
+    conflicts,
+    nearestSlot,
+    altVehicles,
+    fromServer: true,
+  };
 }
 
 export function reservationStatus(r, nowIso) {

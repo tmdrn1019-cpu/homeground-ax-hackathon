@@ -101,7 +101,8 @@ function ScreenRenderer({ screenId, c }) {
 }
 
 export default function MobileApp({ api, actor, navigate }) {
-  const c = useMobileController({ api, actor, navigate });
+  const setActor = arguments[0]?.setActor;
+  const c = useMobileController({ api, actor, navigate, setActor });
 
   return (
     <div
@@ -114,7 +115,7 @@ export default function MobileApp({ api, actor, navigate }) {
         hasMaintenanceAlert={c.maintenanceAlerts.length > 0}
         onOpenActor={() => c.go('S01')}
         onOpenAlerts={() => c.go('S47', { returnTo: c.screen })}
-        onGoHome={() => c.go(c.actor ? 'S02' : 'S01')}
+        onGoHome={() => c.go('S02')}
       />
 
       {c.toast && (

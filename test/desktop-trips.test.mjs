@@ -4,6 +4,7 @@ import { createMockServer } from '../web/src/desktop/mock/mockServer.mjs';
 import {
   FILTER_STORAGE_KEY,
   buildLogbookRows,
+  buildTripWarningNotices,
   buildTripsQuery,
   bulkConfirmableTrips,
   continuityComparison,
@@ -19,6 +20,7 @@ import {
   odoDiffMessage,
   routeText,
   saveTripFilter,
+  summarizeAdminTrips,
   summarizeLogbook,
   validateEditForm,
 } from '../web/src/desktop/screens/trips/logic.mjs';
@@ -242,4 +244,50 @@ test('S35 법인 운행기록부 12열 행 생성, 일자 필터, 27건 초과 �
     logbookExportPath({ month: '2026-12', vehicle: '1', day: '' }),
     '/exports/corporate?month=2026-12&vehicle=1',
   );
+});
+
+test('U2: S31 요약 카운트 및 S32/S34 전 경고 플래그 배너 생성', () => {
+  const rows = [
+    { id: 1, state: 'done', review: 'attention', flags: 'SAME_PHOTO,ZERO' },
+    { id: 2, state: 'done', review: 'pending', flags: 'BIG_JUMP,LOW_CONFIDENCE' },
+    { id: 3, state: 'done', review: 'pending', flags: '' },
+    { id: 4, state: 'done', review: 'pending', flags: '' },
+    { id: 5, state: 'done', review: 'checked', flags: '' },
+  ];
+  assert.deepEqual(summarizeAdminTrips(rows), {
+    attentionCount: 2,
+    confirmableCount: 2,
+    checkedCount: 1,
+  });
+
+  const notices = buildTripWarningNotices({
+    trip: { odo1: 25100, odo2: 25800, km: 700 },
+    flags: ['SAME_PHOTO', 'ZERO', 'BIG_JUMP', 'LOW_CONFIDENCE', 'MANUAL', 'GAP', 'EDITED', 'DUPLICATE_TRIP', 'REVERSED'],
+    startPhoto: { first_odo: 25086 },
+    endPhoto: { first_odo: 25800 },
+    continuity: { status: 'mismatch', prevOdo: 25050, diff: 50, text: '25,050 km · 불일치 50 km' },
+  });
+  assert.deepEqual(
+    notices.map((n) => n.key),
+    ['REVERSED', 'DUPLICATE_TRIP', 'SAME_PHOTO', 'ZERO', 'BIG_JUMP', 'LOW_CONFIDENCE', 'MANUAL', 'GAP', 'EDITED'],
+  );
+  const gapNotice = notices.find((n) => n.key === 'GAP');
+  assert.match(gapNotice.text, /25,050 km/);
+  assert.match(gapNotice.text, /25,100 km/);
+  const editedNotice = notices.find((n) => n.key === 'EDITED');
+  assert.match(editedNotice.text, /25,086 km/);
+  assert.match(editedNotice.text, /25,100 km/);
+  const bigJumpNotice = notices.find((n) => n.key === 'BIG_JUMP');
+  assert.match(bigJumpNotice.text, /700 km/);
+
+  // origin/main 백엔드 플래그 코드(LARGE_JUMP, CONTINUITY_MISMATCH, EXIF_MISSING) 호환
+  const mainNotices = buildTripWarningNotices({
+    trip: { odo1: 25100, odo2: 25800, km: 700, prev_arrival_odo: 25040 },
+    flags: ['LARGE_JUMP', 'CONTINUITY_MISMATCH', 'EXIF_MISSING'],
+  });
+  assert.deepEqual(
+    mainNotices.map((n) => n.key),
+    ['BIG_JUMP', 'GAP', 'EXIF_MISSING'],
+  );
+  assert.match(mainNotices.find((n) => n.key === 'GAP').text, /25,040 km/);
 });

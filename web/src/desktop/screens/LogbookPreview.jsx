@@ -132,8 +132,8 @@ export default function LogbookPreview() {
                 ]}
               />
               {summary.overLimit && (
-                <Notice tone="danger">
-                  한 양식에 출력할 수 있는 최대 건수(27건)를 넘었습니다 ({summary.count}건). 일자를 선택해 기간을 나눠 주세요.
+                <Notice tone="info">
+                  27건을 초과({summary.count}건)하여 여러 시트로 자동 분할 출력됩니다.
                 </Notice>
               )}
               {summary.unconfirmedCount > 0 && (

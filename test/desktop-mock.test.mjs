@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createMockServer } from '../web/src/desktop/mock/mockServer.mjs';
-import { claimOf, nearestFreeSlot, freeVehicles, maintenanceStatus, aggregateStats, warningFirst, errorText } from '../web/src/desktop/lib/model.mjs';
+import { FLAG_LABEL, claimOf, nearestFreeSlot, freeVehicles, maintenanceStatus, aggregateStats, warningFirst, errorText, flagTone } from '../web/src/desktop/lib/model.mjs';
 
 const ADMIN = 9; const STAFF = 1; const OTHER = 2;
 
@@ -125,4 +125,77 @@ test('리뷰 반영: EXIF 시각, 오류 문구, 경비 등록분 합계, 단가
   const t = s.db.trips[0];
   await assert.rejects(admin.patch(`/trips/${t.id}/review`, { version: t.version, review: 'checked', reason: 'x', odo1: -5 }), { status: 422 });
   await assert.rejects(admin.patch(`/trips/${t.id}/review`, { version: t.version, review: 'checked', reason: 'x', start: '2026-12-01T09:00:00' }), { status: 422 });
+});
+
+test('U2: 7종+ 경고 플래그 라벨, 오류 문구, warningFirst 정렬', () => {
+  const expectedLabels = {
+    EDITED: 'AI·최종 불일치',
+    SAME_PHOTO: '동일 사진',
+    ZERO: '0 km',
+    MANUAL: '직접 입력',
+    LOW_CONFIDENCE: 'AI 확인 필요',
+    GAP: '직전 도착 불일치',
+    ODO_GAP: '직전 도착 불일치',
+    BIG_JUMP: '과다 주행거리',
+    DUPLICATE_TRIP: '중복 운행',
+    REVERSED: '역전 오류',
+  };
+  for (const [code, label] of Object.entries(expectedLabels)) {
+    assert.equal(FLAG_LABEL[code], label);
+  }
+  assert.equal(flagTone('SAME_PHOTO'), 'danger');
+  assert.equal(flagTone('ZERO'), 'danger');
+  assert.equal(flagTone('REVERSED'), 'danger');
+  assert.equal(flagTone('DUPLICATE_TRIP'), 'danger');
+  assert.equal(flagTone('BIG_JUMP'), 'warning');
+  assert.equal(flagTone('LOW_CONFIDENCE'), 'warning');
+  assert.equal(flagTone('GAP'), 'warning');
+  assert.equal(flagTone('EDITED'), 'warning');
+  assert.equal(flagTone('MANUAL'), 'warning');
+
+  assert.equal(errorText({ status: 422, detail: 'PHOTO_REQUIRED' }), '계기판 사진을 먼저 등록해 주세요.');
+  assert.equal(errorText({ status: 409, detail: 'EXPENSE_ALREADY_SUBMITTED' }), '이미 경비가 등록된 운행입니다.');
+  assert.equal(errorText({ status: 401, detail: 'UNAUTHORIZED' }), '사용자를 먼저 선택해 주세요.');
+
+  const sample = [
+    { id: 1, review: 'checked', flags: '', start: '2026-12-19T12:00:00+09:00' },
+    { id: 2, review: 'pending', flags: '', start: '2026-12-19T13:00:00+09:00' },
+    { id: 3, review: 'pending', flags: 'BIG_JUMP', start: '2026-12-19T09:00:00+09:00' },
+    { id: 4, review: 'pending', flags: 'LOW_CONFIDENCE,GAP', start: '2026-12-19T11:00:00+09:00' },
+    { id: 5, review: 'attention', flags: 'SAME_PHOTO,ZERO', start: '2026-12-19T08:00:00+09:00' },
+  ];
+  assert.deepEqual(sample.slice().sort(warningFirst).map((x) => x.id), [5, 4, 3, 2, 1]);
+});
+
+test('U2: POST /reviews/batch는 경고 없는 미확인만 일괄 확인하고 경고·재확인 건은 건너뛴다', async () => {
+  const s = createMockServer();
+  await assert.rejects(s.client(STAFF).post('/reviews/batch', { ids: [1], reason: '일괄 확인' }), { status: 403, detail: 'FORBIDDEN' });
+
+  const admin = s.client(ADMIN);
+  const all = await admin.get('/trips?month=2026-12');
+  const cleanPending = all.filter((t) => t.review === 'pending' && !t.flags);
+  const flaggedPending = all.find((t) => t.review === 'pending' && t.flags.includes('EDITED'));
+  const attentionTrip = all.find((t) => t.review === 'attention');
+  const checkedTrip = all.find((t) => t.review === 'checked');
+  assert.ok(cleanPending.length >= 2);
+  assert.ok(flaggedPending && attentionTrip && checkedTrip);
+
+  const reqIds = [cleanPending[0].id, cleanPending[1].id, flaggedPending.id, attentionTrip.id, checkedTrip.id, 99999];
+  const res = await admin.post('/reviews/batch', { ids: reqIds, reason: '일괄 확인' });
+  assert.deepEqual(res.confirmed, [cleanPending[0].id, cleanPending[1].id]);
+  assert.deepEqual(res.skipped, [
+    { id: flaggedPending.id, reason: 'HAS_FLAGS' },
+    { id: attentionTrip.id, reason: 'NOT_PENDING' },
+    { id: checkedTrip.id, reason: 'NOT_PENDING' },
+    { id: 99999, reason: 'NOT_FOUND' },
+  ]);
+
+  const confirmedDetail = await admin.get(`/trips/${cleanPending[0].id}`);
+  assert.equal(confirmedDetail.review, 'checked');
+  assert.equal(confirmedDetail.version, cleanPending[0].version + 1);
+  assert.equal(confirmedDetail.edits.length, 1);
+  assert.equal(confirmedDetail.edits[0].reason, '일괄 확인');
+
+  const untouchedFlagged = await admin.get(`/trips/${flaggedPending.id}`);
+  assert.equal(untouchedFlagged.review, 'pending');
 });

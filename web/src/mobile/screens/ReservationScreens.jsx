@@ -28,28 +28,55 @@ import {
   normalizeAlternativeSlot,
   pad2,
   suggestAlternativeSlot,
+  suggestAlternativeVehicles,
+  todayKst,
   toKstIso,
 } from '../utils/format.js';
 
-const TIME_OPTIONS = Array.from({ length: 14 }, (_, idx) => {
+const TIME_OPTIONS = Array.from({ length: 15 }, (_, idx) => {
   const hh = pad2(idx + 8);
   return { value: `${hh}:00`, label: `${hh}:00` };
 });
 
-const EDIT_RANGE_OPTIONS = [
-  { value: '09:00-12:00', label: '09시 – 12시', startTime: '09:00', stopTime: '12:00' },
-  { value: '10:00-13:00', label: '10시 – 13시', startTime: '10:00', stopTime: '13:00' },
-  { value: '11:00-14:00', label: '11시 – 14시', startTime: '11:00', stopTime: '14:00' },
-  { value: '13:00-16:00', label: '13시 – 16시', startTime: '13:00', stopTime: '16:00' },
-  { value: '14:00-17:00', label: '14시 – 17시', startTime: '14:00', stopTime: '17:00' },
-  { value: '15:00-18:00', label: '15시 – 18시', startTime: '15:00', stopTime: '18:00' },
-];
+function ConflictSuggestions({ conflict, fallbackDate, onSelectSlot, onSelectVehicle }) {
+  if (!conflict) return null;
+  const altSlot = conflict.alternativeSlot
+    ? normalizeAlternativeSlot(conflict.alternativeSlot, fallbackDate)
+    : null;
+  const altVehicles = Array.isArray(conflict.alternativeVehicles) ? conflict.alternativeVehicles : [];
+  return (
+    <div className="m-conflict-box">
+      <WarningBanner tone="warn">{conflict.message}</WarningBanner>
+      {altSlot && (
+        <button
+          type="button"
+          className="m-btn m-btn--secondary"
+          onClick={() => onSelectSlot(altSlot)}
+        >
+          가장 가까운 빈 시간 ({altSlot.label}) 선택
+        </button>
+      )}
+      {altVehicles.slice(0, 3).map((altCar) => (
+        <button
+          key={altCar.id}
+          type="button"
+          className="m-btn m-btn--secondary"
+          onClick={() => onSelectVehicle(altCar.id)}
+        >
+          대안 차량 ({altCar.shortModel || altCar.model} · {altCar.plate}) 선택
+        </button>
+      ))}
+    </div>
+  );
+}
 
 // S05 차량 예약
 export function ScreenS05({ c }) {
   const { date, startTime, stopTime, vehicleId } = c.reserveForm;
+  const availList = c.vehicleAvailability || [];
   const effectiveVehicleId =
     c.corporateVehicles.find((v) => Number(v.id) === Number(vehicleId))?.id ??
+    availList.find((v) => v.available)?.id ??
     c.corporateVehicles[0]?.id ??
     vehicleId;
   const reqStart = toKstIso(date, startTime);
@@ -98,6 +125,8 @@ export function ScreenS05({ c }) {
     (r) => !r.cancelled && String(r.start || '').startsWith(date),
   );
 
+  const availableCount = availList.filter((v) => v.available).length;
+
   return {
     content: (
       <>
@@ -136,7 +165,43 @@ export function ScreenS05({ c }) {
         </GlassPanel>
 
         <GlassPanel>
-          <SectionHeading title={`차량 이용 현황 (${c.corporateVehicles.length}대)`} />
+          <SectionHeading
+            title={`차량 선택 (${availableCount}/${availList.length}대 이용 가능)`}
+          />
+
+          <ConflictSuggestions
+            conflict={liveConflict}
+            fallbackDate={date}
+            onSelectSlot={applyAltSlot}
+            onSelectVehicle={(id) => updateReserveAndCheck({ vehicleId: id })}
+          />
+
+          <div className="m-vehicle-list">
+            {availList.map((v) => {
+              const isSelected = Number(effectiveVehicleId) === Number(v.id);
+              const badgePill = v.available
+                ? isSelected
+                  ? { label: '선택됨', tone: 'info' }
+                  : { label: '이용 가능', tone: 'success' }
+                : { label: '이용 불가', tone: 'danger' };
+              return (
+                <VehicleCard
+                  key={v.id}
+                  vehicle={v}
+                  selected={isSelected && v.available}
+                  muted={!v.available || !isSelected}
+                  badgePill={badgePill}
+                  subtitle={v.available ? null : v.reason || '해당 시간 예약 충돌'}
+                  subtitleTone={v.available ? 'muted' : 'danger'}
+                  onClick={() => selectVehicle(v)}
+                />
+              );
+            })}
+          </div>
+        </GlassPanel>
+
+        <GlassPanel className="m-panel--compact">
+          <SectionHeading title={`시간대별 예약 현황 (${availList.length}대)`} />
 
           <div
             className="m-timeline"
@@ -152,7 +217,7 @@ export function ScreenS05({ c }) {
               </div>
             </div>
 
-            {c.corporateVehicles.map((v) => {
+            {availList.map((v) => {
               const vBlocks = dayReservations.filter((r) => Number(r.vehicle) === Number(v.id));
               const visibleBlocks = vBlocks
                 .map((r) => {
@@ -192,65 +257,6 @@ export function ScreenS05({ c }) {
               );
             })}
           </div>
-
-          {liveConflict && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <WarningBanner tone="warn">{liveConflict.message}</WarningBanner>
-              {normalizedAltSlot && (
-                <button
-                  type="button"
-                  className="m-btn m-btn--secondary"
-                  onClick={() => applyAltSlot(normalizedAltSlot)}
-                >
-                  가장 가까운 빈 시간 ({normalizedAltSlot.label}) 선택
-                </button>
-              )}
-              {liveConflict.alternativeVehicles?.slice(0, 3).map((altCar) => (
-                <button
-                  key={altCar.id}
-                  type="button"
-                  className="m-btn m-btn--secondary"
-                  onClick={() => updateReserveAndCheck({ vehicleId: altCar.id })}
-                >
-                  대안 차량 ({altCar.shortModel || altCar.model} · {altCar.plate}) 선택
-                </button>
-              ))}
-            </div>
-          )}
-
-          {c.corporateVehicles.map((v, idx) => {
-            const conflict = !invalidTime
-              ? findSlotConflict(c.reservations, {
-                  vehicle: v.id,
-                  start: reqStart,
-                  stop: reqStop,
-                })
-              : null;
-            const isSelected = Number(effectiveVehicleId) === Number(v.id);
-            if (idx < 2) {
-              return (
-                <VehicleCard
-                  key={v.id}
-                  vehicle={v}
-                  selected={isSelected && !conflict}
-                  muted={!isSelected}
-                  badge={conflict ? '예약 중' : isSelected ? '선택됨' : '예약 가능'}
-                  onClick={() => selectVehicle(v)}
-                />
-              );
-            }
-            return (
-              <InfoRow
-                key={v.id}
-                icon={<DocIcon size={17} />}
-                label={`${v.shortModel || v.model} · ${v.plate}`}
-                pill={conflict ? '예약 중' : isSelected ? '선택됨' : '예약 가능'}
-                pillTone={conflict ? 'warn' : isSelected ? 'ok' : 'info'}
-                highlight={isSelected && !conflict}
-                onClick={() => selectVehicle(v)}
-              />
-            );
-          })}
         </GlassPanel>
       </>
     ),
@@ -286,7 +292,7 @@ export function ScreenS06({ c }) {
           <InfoRow
             icon={<UserIcon size={17} />}
             label="예약자"
-            value={c.actor ? `${c.actor.name} · ${c.actor.dept}` : '데모A · 개발팀'}
+            value={c.actor ? `${c.actor.name} · ${c.actor.dept}` : '-'}
           />
           <InfoRow icon={<CalendarIcon size={17} />} label="날짜" value={formatDateKorean(date)} />
           <InfoRow icon={<ClockIcon size={17} />} label="시간" value={`${startTime} – ${stopTime}`} />
@@ -294,45 +300,15 @@ export function ScreenS06({ c }) {
 
         {c.reserveConflict && (
           <GlassPanel className="m-panel--compact">
-            <WarningBanner tone="warn">{c.reserveConflict.message}</WarningBanner>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {normalizedAltSlot && (
-                <button
-                  type="button"
-                  className="m-btn m-btn--secondary"
-                  onClick={() => {
-                    c.setReserveForm((prev) => ({
-                      ...prev,
-                      date: normalizedAltSlot.date || prev.date,
-                      startTime: normalizedAltSlot.startHour,
-                      stopTime: normalizedAltSlot.stopHour,
-                    }));
-                    c.setReserveConflict(null);
-                  }}
-                >
-                  가장 가까운 빈 시간 ({normalizedAltSlot.label}) 적용
-                </button>
-              )}
-              {c.reserveConflict.alternativeVehicles?.slice(0, 3).map((altCar) => (
-                <button
-                  key={altCar.id}
-                  type="button"
-                  className="m-btn m-btn--secondary"
-                  onClick={() => {
-                    c.setReserveForm((prev) => ({
-                      ...prev,
-                      vehicleId: altCar.id,
-                    }));
-                    c.setReserveConflict(null);
-                  }}
-                >
-                  대안 차량 ({altCar.shortModel || altCar.model} · {altCar.plate}) 선택
-                </button>
-              ))}
-              <button type="button" className="m-btn m-btn--secondary" onClick={() => c.go('S05')}>
-                차량·시간 다시 선택
-              </button>
-            </div>
+            <ConflictSuggestions
+              conflict={c.reserveConflict}
+              fallbackDate={date}
+              onSelectSlot={c.applyReserveAlternativeSlot}
+              onSelectVehicle={c.applyReserveAlternativeVehicle}
+            />
+            <button type="button" className="m-btn m-btn--secondary" onClick={() => c.go('S05')}>
+              시간·차량 다시 선택
+            </button>
           </GlassPanel>
         )}
 
@@ -489,8 +465,8 @@ export function ScreenS07({ c }) {
 export function ScreenS08({ c }) {
   const target =
     c.reservations.find((r) => Number(r.id) === Number(c.editReserveForm.id)) || c.myTodayReservation;
-  const car = target ? c.vehicleById(target.vehicle) : c.corporateVehicles[0];
-  const currentRangeVal = `${c.editReserveForm.startTime}-${c.editReserveForm.stopTime}`;
+  const activeVehicleId = c.editReserveForm.vehicleId ?? target?.vehicle;
+  const car = c.vehicleById(activeVehicleId) || c.corporateVehicles[0];
   const reqStart = toKstIso(c.editReserveForm.date, c.editReserveForm.startTime);
   const reqStop = toKstIso(c.editReserveForm.date, c.editReserveForm.stopTime);
   const durationHours = Math.max(1, Math.round(getDurationHours(reqStart, reqStop)));
@@ -505,7 +481,7 @@ export function ScreenS08({ c }) {
     : null;
   const liveOverlap = target
     ? findSlotConflict(c.reservations, {
-        vehicle: target.vehicle,
+        vehicle: activeVehicleId,
         start: reqStart,
         stop: reqStop,
         excludeId: target.id,
@@ -514,7 +490,7 @@ export function ScreenS08({ c }) {
 
   const computedAltSlot = target
     ? suggestAlternativeSlot(c.reservations, {
-        vehicle: target.vehicle,
+        vehicle: activeVehicleId,
         driver: target.driver,
         date: c.editReserveForm.date,
         durationHours,
@@ -531,12 +507,18 @@ export function ScreenS08({ c }) {
           kind: 'driver',
           message: `이미 ${formatTimeHHMM(liveDriverOverlap.start)}–${formatTimeHHMM(liveDriverOverlap.stop)} 예약이 있습니다. 기존 예약은 유지됩니다.`,
           alternativeSlot: computedAltSlot,
+          alternativeVehicles: [],
         }
       : liveOverlap
         ? {
             kind: 'vehicle',
-            message: `${Number(formatTimeHHMM(liveOverlap.start).slice(0, 2))}시부터 ${c.userById(liveOverlap.driver)?.name || '다른 직원'} 님이 예약했습니다. 기존 예약은 유지됩니다.`,
+            message: `${formatTimeHHMM(liveOverlap.start)}부터 ${c.userById(liveOverlap.driver)?.name || '다른 직원'} 님이 예약했습니다. 기존 예약은 유지됩니다.`,
             alternativeSlot: computedAltSlot,
+            alternativeVehicles: suggestAlternativeVehicles(c.corporateVehicles, c.reservations, {
+              start: reqStart,
+              stop: reqStop,
+              excludeVehicleId: activeVehicleId,
+            }),
           }
         : null);
 
@@ -544,18 +526,6 @@ export function ScreenS08({ c }) {
     conflict?.alternativeSlot || computedAltSlot,
     c.editReserveForm.date,
   );
-
-  const rangeOptions = EDIT_RANGE_OPTIONS.some((o) => o.value === currentRangeVal)
-    ? EDIT_RANGE_OPTIONS
-    : [
-        ...EDIT_RANGE_OPTIONS,
-        {
-          value: currentRangeVal,
-          label: `${c.editReserveForm.startTime} – ${c.editReserveForm.stopTime}`,
-          startTime: c.editReserveForm.startTime,
-          stopTime: c.editReserveForm.stopTime,
-        },
-      ];
 
   return {
     content: (
@@ -571,55 +541,54 @@ export function ScreenS08({ c }) {
             label="예약일"
             type="date"
             value={c.editReserveForm.date}
-            displayValue={formatDateDotShort(c.editReserveForm.date).replace(/\.\s*[월화수목금토일]$/, '.')}
+            displayValue={formatDateDotShort(c.editReserveForm.date)}
+            rightIcon="chevron"
             onChange={(val) => c.updateEditReserveForm({ date: val })}
           />
 
-          <InputField
-            id="s08-range"
-            icon={<ClockIcon size={16} />}
-            label="변경 시간"
-            value={currentRangeVal}
-            options={rangeOptions}
-            rightIcon="chevron"
-            onChange={(val) => {
-              const found = rangeOptions.find((o) => o.value === val);
-              if (found) {
-                c.updateEditReserveForm({ startTime: found.startTime, stopTime: found.stopTime });
-              }
-            }}
-          />
+          <div className="m-field-grid">
+            <InputField
+              id="s08-start"
+              label="시작 시간"
+              value={c.editReserveForm.startTime}
+              options={TIME_OPTIONS}
+              rightIcon={<ClockIcon size={17} />}
+              onChange={(val) => c.updateEditReserveForm({ startTime: val })}
+            />
+            <InputField
+              id="s08-stop"
+              label="종료 시간"
+              value={c.editReserveForm.stopTime}
+              options={TIME_OPTIONS}
+              rightIcon={<ClockIcon size={17} />}
+              onChange={(val) => c.updateEditReserveForm({ stopTime: val })}
+            />
+          </div>
 
-          {conflict && <WarningBanner tone="warn">{conflict.message}</WarningBanner>}
+          <ConflictSuggestions
+            conflict={conflict}
+            fallbackDate={c.editReserveForm.date}
+            onSelectSlot={c.applyEditAlternativeSlot}
+            onSelectVehicle={c.applyEditAlternativeVehicle}
+          />
         </GlassPanel>
 
-        <GlassPanel>
-          <SectionHeading icon={<ClockIcon size={17} />} title="가능한 다른 시간" />
+        <GlassPanel className="m-panel--compact">
+          <SectionHeading icon={<ClockIcon size={17} />} title="기존 예약 정보" />
           <InfoRow
             icon={<CalendarIcon size={17} />}
-            label="기존 예약"
+            label="기존 시간"
             value={
               target
-                ? `${formatTimeHHMM(target.start)} – ${formatTimeHHMM(target.stop)}`
-                : '09:00 – 12:00'
+                ? `${formatDateMonthDay(target.start)} ${formatTimeHHMM(target.start)} – ${formatTimeHHMM(target.stop)}`
+                : '-'
             }
           />
-          {altSlot ? (
-            <InfoRow
-              icon={<DocIcon size={17} />}
-              label="변경 가능"
-              value={altSlot.label}
-              onClick={() =>
-                c.updateEditReserveForm({
-                  date: altSlot.date || c.editReserveForm.date,
-                  startTime: altSlot.startHour,
-                  stopTime: altSlot.stopHour,
-                })
-              }
-            />
-          ) : (
-            <p className="m-helper">같은 길이로 변경 가능한 빈 시간이 없습니다. 날짜를 바꿔 주세요.</p>
-          )}
+          <InfoRow
+            icon={<PinIcon size={17} />}
+            label="목적지"
+            value={target?.destination || '-'}
+          />
         </GlassPanel>
       </>
     ),
@@ -627,7 +596,7 @@ export function ScreenS08({ c }) {
       ? altSlot
         ? {
             label: `${altSlot.label}로 변경`,
-            onClick: () => c.submitEditReservation(altSlot),
+            onClick: () => c.submitEditReservation(altSlot, null),
             disabled: c.busy,
           }
         : {
@@ -637,7 +606,7 @@ export function ScreenS08({ c }) {
           }
       : {
           label: `${c.editReserveForm.startTime} – ${c.editReserveForm.stopTime}로 변경`,
-          onClick: () => c.submitEditReservation(null),
+          onClick: () => c.submitEditReservation(null, null),
           disabled: c.busy,
         },
   };
@@ -659,13 +628,13 @@ export function ScreenS09({ c }) {
           <InfoRow
             icon={<UserIcon size={17} />}
             label="예약자"
-            value={c.userById(target?.driver)?.name || c.actor?.name || '데모A'}
+            value={c.userById(target?.driver)?.name || c.actor?.name || '-'}
           />
           <InfoRow
             icon={<DocIcon size={17} />}
-            label={formatDateMonthDay(target?.start || '2026-12-19')}
+            label={formatDateMonthDay(target?.start || todayKst())}
             value={
-              target ? `${formatTimeHHMM(target.start)} – ${formatTimeHHMM(target.stop)}` : '09:00 – 12:00'
+              target ? `${formatTimeHHMM(target.start)} – ${formatTimeHHMM(target.stop)}` : '-'
             }
           />
         </GlassPanel>
@@ -699,12 +668,12 @@ export function ScreenS54({ c }) {
           <InfoRow
             icon={<CarIcon size={17} />}
             label="차량"
-            value={`${car?.shortModel || '카니발'} · ${car?.plate || '12가 3456'}`}
+            value={car ? `${car.shortModel || car.model} · ${car.plate}` : '-'}
           />
           <InfoRow
             icon={<DocIcon size={17} />}
             label="이용일"
-            value={formatDateKorean(cancelled?.start || '2026-12-19')}
+            value={formatDateKorean(cancelled?.start || todayKst())}
           />
           <InfoRow
             icon={<ClockIcon size={17} />}
@@ -712,7 +681,7 @@ export function ScreenS54({ c }) {
             value={
               cancelled
                 ? `${formatTimeHHMM(cancelled.start)} – ${formatTimeHHMM(cancelled.stop)}`
-                : '09:00 – 12:00'
+                : '-'
             }
           />
           <InfoRow icon={<DocIcon size={17} />} label="상태" pill="취소됨" />

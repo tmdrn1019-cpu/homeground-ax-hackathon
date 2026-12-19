@@ -12,6 +12,7 @@ import {
   formatDriverConflictMessage,
   formatDuration,
   formatTimeOnlyRange,
+  resolveServerConflict,
   toFormParts,
   toKstIso,
   validateReservationForm,
@@ -109,33 +110,13 @@ export default function ReservationForm({
       const errCode = e?.code || e?.detail;
       if (e.status === 409 && (errCode === 'SLOT_TAKEN' || errCode === 'DRIVER_BUSY')) {
         const fresh = (await onReloadReservations?.()) || reservations;
-        const info = computeConflictInfo(fresh, corporateList, {
+        setServerConflict(resolveServerConflict(e, fresh, corporateList, {
           vehicleId: Number(nextForm.vehicle),
           driverId: payload.driver ?? actor?.id ?? null,
           startIso: v.startIso,
           stopIso: v.stopIso,
           excludeId: editing?.id ?? null,
-        });
-        const serverSlotRaw = e?.data?.alternativeSlot || e?.data?.alternatives?.nearestSlot || null;
-        const serverSlot = serverSlotRaw?.start && serverSlotRaw?.stop
-          ? { start: toKstIso(serverSlotRaw.start), stop: toKstIso(serverSlotRaw.stop) }
-          : null;
-        const serverAltVehicles = Array.isArray(e?.data?.alternativeVehicles)
-          ? e.data.alternativeVehicles
-          : Array.isArray(e?.data?.alternatives?.otherVehicles)
-            ? e.data.alternatives.otherVehicles
-            : [];
-        const resolvedKind = info.kind || (errCode === 'DRIVER_BUSY' ? 'driver' : 'vehicle');
-        setServerConflict({
-          kind: resolvedKind,
-          driverConflicts: info.driverConflicts,
-          conflicts: info.conflicts,
-          nearestSlot: info.nearestSlot || serverSlot,
-          altVehicles: resolvedKind === 'driver'
-            ? []
-            : (info.altVehicles.length > 0 ? info.altVehicles : serverAltVehicles),
-          fromServer: true,
-        });
+        }));
       } else {
         setServerError(e);
       }
