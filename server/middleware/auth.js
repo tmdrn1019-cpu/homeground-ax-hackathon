@@ -21,6 +21,10 @@ export function createActorMiddleware(db) {
 
     const user = db.prepare('SELECT id, name, dept, role, employee_code, active FROM users WHERE id = ? AND active = 1').get(userId);
     if (!user) {
+      if (isPublicUserList) {
+        req.actor = null;
+        return next();
+      }
       return next(new AppError(404, 'USER_NOT_FOUND', '사용자를 찾을 수 없습니다.'));
     }
 

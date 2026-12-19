@@ -118,6 +118,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
   const [recentProjectIds, setRecentProjectIds] = useState([1, 4]);
   const [trips, setTrips] = useState([]);
   const [maintenanceAlerts, setMaintenanceAlerts] = useState([]);
+  const [expenseCategories, setExpenseCategories] = useState([]);
   const [ratePerKm, setRatePerKm] = useState(190);
 
   // Vehicle & Personal registration state (S03, S04)
@@ -276,21 +277,68 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
           api.get('/reservations').catch(() => []),
           api.get('/trips').catch(() => []),
         ]);
-        const projectsData = await api.get('/projects').catch(() => null);
-        const maintData = await api.get('/maintenance').catch(() => []);
-        const rateData = await api.get(`/rates/${historyMonth}`).catch(() => ({ rate: 190 }));
+        const [projectsData, maintData, rateData, categoriesData] = await Promise.all([
+          api.get('/projects').catch(() => null),
+          api.get('/maintenance').catch(() => []),
+          api.get(`/rates/${historyMonth}`).catch(() => ({ rate: 190 })),
+          api.get('/expense-categories').catch(() => []),
+        ]);
 
-        setUsers(Array.isArray(usersData) ? usersData : []);
-        setVehicles(Array.isArray(vehiclesData) ? vehiclesData : []);
+        const safeUsers = Array.isArray(usersData) ? usersData : [];
+        const safeVehicles = Array.isArray(vehiclesData) ? vehiclesData : [];
+        const safeProjects = Array.isArray(projectsData) ? projectsData : null;
+        const safeCategories = Array.isArray(categoriesData) ? categoriesData : [];
+
+        setUsers(safeUsers);
+        setVehicles(safeVehicles);
         setReservations(Array.isArray(reservationsData) ? reservationsData : []);
         setTrips(Array.isArray(tripsData) ? tripsData : []);
         setMaintenanceAlerts(Array.isArray(maintData) ? maintData : []);
+        setExpenseCategories(safeCategories);
         if (rateData?.rate) setRatePerKm(Number(rateData.rate));
 
-        if (Array.isArray(projectsData)) {
-          setProjects(projectsData);
-          setProjectResults(projectsData);
+        if (safeCategories.length > 0) {
+          const accountNames = safeCategories.map((cat) => cat.account).filter(Boolean);
+          const preferred = accountNames.find((a) => a.includes('여비교통비')) || accountNames[0];
+          if (preferred) {
+            setBizTripForm((prev) =>
+              accountNames.includes(prev.account) ? prev : { ...prev, account: preferred }
+            );
+          }
+        }
+
+        const activeCorp = safeVehicles.filter((v) => v.owner == null && v.active !== 0);
+        if (activeCorp.length > 0) {
+          const firstVehId = activeCorp[0].id;
+          setSelectedVehicleId((prev) => (safeVehicles.some((v) => v.id === prev) ? prev : firstVehId));
+          setTripDraft((prev) =>
+            safeVehicles.some((v) => v.id === prev.vehicleId) ? prev : { ...prev, vehicleId: firstVehId }
+          );
+          setReserveForm((prev) =>
+            safeVehicles.some((v) => v.id === prev.vehicleId) ? prev : { ...prev, vehicleId: firstVehId }
+          );
+        }
+
+        if (safeProjects) {
+          setProjects(safeProjects);
+          setProjectResults(safeProjects);
           setProjectLoadError(null);
+          if (safeProjects.length > 0) {
+            const firstProjId = safeProjects[0].id;
+            setTripDraft((prev) =>
+              safeProjects.some((p) => p.id === prev.projectId) ? prev : { ...prev, projectId: firstProjId }
+            );
+            setReserveForm((prev) =>
+              safeProjects.some((p) => p.id === prev.projectId) ? prev : { ...prev, projectId: firstProjId }
+            );
+            setBizTripForm((prev) =>
+              safeProjects.some((p) => p.id === prev.projectId) ? prev : { ...prev, projectId: firstProjId }
+            );
+            setRecentProjectIds((prev) => {
+              const valid = prev.filter((id) => safeProjects.some((p) => p.id === id));
+              return valid.length > 0 ? valid : safeProjects.slice(0, 3).map((p) => p.id);
+            });
+          }
         }
 
         // Resolve actor object if only ID was provided
@@ -1631,6 +1679,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     evidenceForm,
     setEvidenceForm,
     replaceArrivalEvidencePhoto,
+    expenseCategories,
     bizTripForm,
     setBizTripForm,
     expenseForm,

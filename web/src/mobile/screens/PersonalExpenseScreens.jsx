@@ -160,6 +160,10 @@ export function ScreenS19({ c }) {
 // S20 출장 정보
 export function ScreenS20({ c }) {
   const project = c.projectById(c.bizTripForm.projectId);
+  const dynamicAccounts = Array.isArray(c.expenseCategories)
+    ? c.expenseCategories.map((cat) => cat.account).filter(Boolean)
+    : [];
+  const accountOptions = dynamicAccounts.length > 0 ? dynamicAccounts : ACCOUNT_OPTIONS;
 
   return {
     content: (
@@ -182,7 +186,7 @@ export function ScreenS20({ c }) {
             icon={<DocIcon size={16} />}
             label="계정과목"
             value={c.bizTripForm.account}
-            options={ACCOUNT_OPTIONS}
+            options={accountOptions}
             rightIcon="chevron"
             onChange={(val) => c.setBizTripForm((prev) => ({ ...prev, account: val }))}
           />
