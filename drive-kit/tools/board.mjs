@@ -1,3 +1,4 @@
+import './extract.mjs'
 import {readFileSync,writeFileSync} from 'node:fs'
 import assert from 'node:assert/strict'
 const read=f=>readFileSync(new URL('../'+f,import.meta.url),'utf8')
@@ -9,6 +10,6 @@ rows.forEach((r,i)=>{
  for(const op of r.api){const [m,p]=op.split(' ');assert.ok(api.paths['/api'+p]?.[m.toLowerCase()],op)}
 })
 const html=read('tools/board.template').replace('__ROWS__',()=>JSON.stringify(rows).replaceAll('<','\\u003c'))
-if(process.argv.includes('--write'))writeFileSync(new URL('../HANDOFF.html',import.meta.url),html)
-else assert.equal(read('HANDOFF.html'),html)
+if(process.argv.includes('--write'))writeFileSync(new URL('../SPECS.html',import.meta.url),html)
+else assert.equal(read('SPECS.html'),html)
 console.log('57 screens OK')

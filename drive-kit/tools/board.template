@@ -1,29 +1,14 @@
 <!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ENScape Drive · 개발 보드</title>
 <style>*{box-sizing:border-box}body{margin:0;color:#15263d;background:#edf1f6;font:15px/1.55 Pretendard,'Noto Sans KR',system-ui;word-break:keep-all}header,nav,section,aside{padding:18px}header{background:#ffffffba;display:flex;align-items:center;gap:16px;flex-wrap:wrap}strong,h3,a{color:#003b90}main{display:grid;grid-template-columns:250px 1fr 320px}nav,section,aside{max-height:calc(100dvh - 80px);overflow:auto;min-width:0}a,button,input,select{display:block;padding:9px;border:0;border-radius:12px;background:#ffffffba;font:inherit;text-decoration:none;margin-bottom:5px}input{max-width:100%}nav a{font-size:14px}a:hover,.active,button{background:#003b90;color:white}article{background:#ffffffb0;border:1px solid white;margin-bottom:12px;border-radius:18px;padding:15px;overflow:auto}h2,h3{margin:6px 0 14px}small{color:#546a86}b{float:right}p{display:flow-root;margin:7px 0;border-bottom:1px solid #dfe7f1;padding:6px}code{display:block;overflow-wrap:anywhere;font-size:13px;margin-bottom:10px}.warn{background:#fff2da;color:#864300}.photo{background:#162634;color:white;text-align:center;padding:45px 0;border-radius:12px}button{width:100%;min-height:38px}.mobile{max-width:425px;margin:auto}.mobile button{min-height:52px}td{padding:9px;font-size:13px;border-bottom:1px solid #dde5f2;white-space:nowrap}tr:first-child{background:#deebff}.links{display:flex;flex-wrap:wrap;gap:6px}.links a{font-size:13px}@media(max-width:950px){main{display:block}nav{max-height:170px}section,aside{max-height:none}header{gap:6px}}</style>
-<header><strong>// ENScape Drive</strong> 57개 화면 · 개발 인수인계 <input id="query" placeholder="번호, 화면명, API"><select id="filter"><option value="">전체 담당</option><option>T1</option><option>T2</option><option>T4</option></select><small>합성 예시 · 화면 전환은 오른쪽 연결 목록 이용</small></header>
+<header><strong>// ENScape Drive</strong> 57개 화면 · 개발 인수인계 <input id="query" placeholder="번호, 화면명, API"><select id="filter"><option value="">전체 담당</option><option>T1</option><option>T2</option><option>T4</option></select><small>기능 명세 전용 · 디자인은 HANDOFF.html 참조</small></header>
 <main><nav></nav><section></section><aside></aside></main>
 <script>
 const rows=__ROWS__, $=s=>document.querySelector(s), esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
-function part(x){
- if(x==='<br>')return ''
- if(x==='&'||x==='&2')return '<h3>'+ (x==='&'?'카니발 · 12가 3456':'그랜저 · 34나 7890')+'</h3>'
- if(x==='%'||x==='%2'||x==='R')return '<div class="photo">'+(x==='R'?'영수증':x==='%'?'출발 계기판':'도착 계기판')+' · 원본 비공개</div>'
- if(x==='T')return '<p>시작 09:00 <b>종료 12:00</b></p>'
- if(x==='$')return '<h3>차량별 이용 현황</h3><p>09시　10시　11시　12시</p>'
- if(['B','G','H'].includes(x))return '<p>'+({B:'교환 주기 달성률',G:'차량별 거리',H:'결제수단 비율'}[x])+'</p>'
- if(x[0]==='=')return '<table>'+x.slice(1).split(';').map(r=>'<tr>'+r.split(',').map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</table>'
- if(x[0]==='>')return x.slice(1).split('/').map(a=>'<button disabled>'+esc(a.trim().replace(/^-/,'') )+'</button>').join('')
- if(x[0]==='#')return '<h3>'+esc(x.slice(1))+'</h3>'
- if(x[0]==='!')return '<p class="warn">'+esc(x.slice(1))+'</p>'
- if(x[0]==='@')return '<strong>'+esc(x.slice(1).replaceAll('/','　').replace('*','● '))+'</strong>'
- const sep=x.includes('|')?'|':':', i=x.indexOf(sep)
- return i<0?'<p>'+esc(x)+'</p>':'<p>'+esc(x.slice(0,i))+'<b>'+esc(x.slice(i+1).replace(/^[+*]/,''))+'</b></p>'
-}
 function draw(){
  const a=rows.find(x=>x.id===location.hash.slice(1))||rows[0]
  const link=x=>'<a class="'+(x===a?'active':'')+'" href="#'+x.id+'">'+x.id+' · '+esc(x.title)+'</a>'
  $('nav').innerHTML=rows.filter(x=>(!$('#filter').value||x.team===$('#filter').value)&&JSON.stringify(x).toLowerCase().includes($('#query').value.toLowerCase())).map(link).join('')||'검색 결과 없음'
- $('section').innerHTML='<div class="'+(a.role==='모바일'?'mobile':'')+'"><small>'+a.role+' / '+a.id+'</small><h2>'+esc(a.title)+'</h2>'+a.layout.split(/\/ \/|\^/).map(g=>'<article>'+g.split('~').map(part).join('')+'</article>').join('')+(a.cta?part('>'+a.cta):'')+'</div>'
+ $('section').innerHTML='<h2>'+a.id+' · '+esc(a.title)+'</h2><a href="HANDOFF.html">원본 디자인 열기</a><p>화면 구성과 스타일은 HANDOFF.html 원본 기준입니다. 이 페이지는 기능 명세 전용입니다.</p><h3>화면에 표시할 내용</h3><ul>'+a.layout.split(/~|\/ \/|\^/).filter(v=>v.length>2&&v!=='<br>').map(v=>'<li>'+esc(v.replace(/^[#@!>=]/,'').replaceAll('|',' · '))+'</li>').join('')+'</ul>'+(a.cta?'<p>주요 동작 · '+esc(a.cta)+'</p>':'')
  $('section').scrollTop=0
  $('aside').innerHTML='<article><strong>'+a.team+' · '+a.feature+'</strong><h3>완료 조건</h3>'+esc(a.ac)+'<h3>연동 후보 · /api</h3>'+a.api.map(k=>'<code>'+esc(k)+'</code>').join('')+'<small>참고 서버 기준. Node 구현과 통합 테스트 필요.</small>'+(/^(O|EXT)/.test(a.feature)?'<p class="warn">확장 기능 · 전용 처리 미구현</p>':'')+'</article><article><h3>연결 화면</h3><div class="links">'+a.next.map(i=>link(rows[i-1])).join('')+'</div></article><article>작업 지시서<br>prompts/'+a.team+'.md<br>API 모델<br>contracts/openapi.json</article>'
 }
