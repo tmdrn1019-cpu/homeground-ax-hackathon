@@ -470,14 +470,6 @@ export function ScreenS08({ c }) {
   const reqStop = toKstIso(c.editReserveForm.date, c.editReserveForm.stopTime);
   const durationHours = Math.max(1, Math.round(getDurationHours(reqStart, reqStop)));
 
-  const liveDriverOverlap = target
-    ? findSlotConflict(c.reservations, {
-        driver: target.driver,
-        start: reqStart,
-        stop: reqStop,
-        excludeId: target.id,
-      })
-    : null;
   const liveOverlap = target
     ? findSlotConflict(c.reservations, {
         vehicle: activeVehicleId,
@@ -501,14 +493,7 @@ export function ScreenS08({ c }) {
 
   const conflict =
     c.editReserveConflict ||
-    (liveDriverOverlap
-      ? {
-          kind: 'driver',
-          message: `이미 ${formatTimeHHMM(liveDriverOverlap.start)}–${formatTimeHHMM(liveDriverOverlap.stop)} 예약이 있습니다. 기존 예약은 유지됩니다.`,
-          alternativeSlot: computedAltSlot,
-          alternativeVehicles: [],
-        }
-      : liveOverlap
+    (liveOverlap
         ? {
             kind: 'vehicle',
             message: `${formatTimeHHMM(liveOverlap.start)}부터 ${c.userById(liveOverlap.driver)?.name || '다른 직원'} 님이 예약했습니다. 기존 예약은 유지됩니다.`,

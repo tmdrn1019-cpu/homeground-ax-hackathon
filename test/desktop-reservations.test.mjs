@@ -167,7 +167,7 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
   });
   assert.ok(first.id);
 
-  // 3. 같은 시간 다른 예약 시도 -> 409 DRIVER_BUSY -> 대안(nearestSlot) 한 번으로 성공
+  // 3. 같은 차량 같은 시간 다른 예약 시도 -> 409 SLOT_TAKEN -> 대안(nearestSlot) 한 번으로 성공
   const clashBody = {
     vehicle: carId,
     start: '2026-12-20T09:00:00+09:00',
@@ -175,7 +175,7 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
     project: 2,
     destination: '수원',
   };
-  await assert.rejects(staff.post('/reservations', clashBody), { status: 409, detail: 'DRIVER_BUSY' });
+  await assert.rejects(staff.post('/reservations', clashBody), { status: 409, detail: 'SLOT_TAKEN' });
   const list1 = await staff.get('/reservations');
   const alt = computeConflictInfo(list1, corporateVehicles(vehicles), {
     vehicleId: carId,
@@ -197,7 +197,7 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
       start: '2026-12-20T10:00:00+09:00',
       stop: '2026-12-20T12:00:00+09:00',
     }),
-    { status: 409, detail: 'DRIVER_BUSY' },
+    { status: 409, detail: 'SLOT_TAKEN' },
   );
 
   // 5. S30 내 예약 취소

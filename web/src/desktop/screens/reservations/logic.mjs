@@ -187,19 +187,12 @@ export function computeConflictInfo(
   if (new Date(startIso) >= new Date(stopIso)) {
     return { kind: null, driverConflicts: [], conflicts: [], nearestSlot: null, altVehicles: [] };
   }
-  const driverConflicts = driverId != null
-    ? driverConflictsFor(reservations, driverId, startIso, stopIso, excludeId)
-    : [];
-  if (driverConflicts.length > 0) {
-    const rawSlot = nearestFreeSlot(reservations, vehicleId, startIso, stopIso, excludeId, driverId);
-    const nearestSlot = rawSlot ? { start: toKstIso(rawSlot.start), stop: toKstIso(rawSlot.stop) } : null;
-    return { kind: 'driver', driverConflicts, conflicts: [], nearestSlot, altVehicles: [] };
-  }
+  // 겹침은 같은 차량끼리만 본다 (예약자가 같아도 다른 차량이면 허용)
   const conflicts = conflictsFor(reservations, vehicleId, startIso, stopIso, excludeId);
   if (!conflicts.length) {
     return { kind: null, driverConflicts: [], conflicts: [], nearestSlot: null, altVehicles: [] };
   }
-  const rawSlot = nearestFreeSlot(reservations, vehicleId, startIso, stopIso, excludeId, driverId);
+  const rawSlot = nearestFreeSlot(reservations, vehicleId, startIso, stopIso, excludeId);
   const nearestSlot = rawSlot ? { start: toKstIso(rawSlot.start), stop: toKstIso(rawSlot.stop) } : null;
   const altVehicles = freeVehicles(reservations, vehicles, startIso, stopIso, vehicleId);
   return { kind: 'vehicle', driverConflicts: [], conflicts, nearestSlot, altVehicles };

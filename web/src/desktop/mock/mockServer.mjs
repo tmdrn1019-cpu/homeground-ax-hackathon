@@ -203,7 +203,6 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
         const a = kst(body.start); const z = kst(body.stop);
         need(a < z, 'TIME');
         const excludeId = editing ? Number(id) : -1;
-        need(!db.reservations.some((r) => !r.cancelled && r.driver === driver && r.start < z && r.stop > a && r.id !== excludeId), 'DRIVER_BUSY', 409);
         const clashRow = db.reservations.find((r) => !r.cancelled && r.vehicle === body.vehicle && r.start < z && r.stop > a && r.id !== excludeId);
         if (clashRow) {
           const driverUser = db.users.find((x) => x.id === clashRow.driver);

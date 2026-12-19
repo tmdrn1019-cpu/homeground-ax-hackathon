@@ -469,40 +469,7 @@ export function createRouter({ db, providers }) {
       const project = db.prepare('SELECT id FROM projects WHERE id = ? AND active = 1').get(projectId);
       assertCond(project, 404, 'PROJECT_NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
 
-      const driverOverlap = db.prepare(
-        `SELECT r.id, r.start, r.stop, r.driver, r.vehicle,
-                u.name AS driver_name, u.dept AS driver_dept,
-                v.plate AS vehicle_plate, v.model AS vehicle_model
-         FROM reservations r
-         JOIN users u ON u.id = r.driver
-         JOIN vehicles v ON v.id = r.vehicle
-         WHERE r.cancelled = 0 AND r.driver = ?
-           AND r.start < ? AND r.stop > ? AND r.id != ?
-         ORDER BY r.start ASC
-         LIMIT 1`
-      ).get(driverId, stopIso, startIso, reservationId ?? -1);
-      if (driverOverlap) {
-        const alternatives = findReservationAlternatives(
-          db,
-          vehicleId,
-          startIso,
-          stopIso,
-          reservationId ?? -1,
-          driverId
-        );
-        const conflict = { ...driverOverlap, driverName: driverOverlap.driver_name };
-        throw new AppError(409, 'DRIVER_BUSY', '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.', {
-          alternatives: {
-            conflict,
-            nearestSlot: alternatives.nearestSlot,
-            otherVehicles: [],
-          },
-          conflict,
-          alternativeSlot: alternatives.nearestSlot,
-          alternativeVehicles: [],
-        });
-      }
-
+      // 겹침은 같은 차량끼리만 본다: 다른 차량이면 같은 시간이라도 예약 가능
       const overlap = db
         .prepare(
           `SELECT id FROM reservations
@@ -521,8 +488,7 @@ export function createRouter({ db, providers }) {
           vehicleId,
           startIso,
           stopIso,
-          reservationId ?? -1,
-          driverId
+          reservationId ?? -1
         );
         throw new AppError(409, 'SLOT_TAKEN', '선택한 시간대에 이미 다른 예약이 있습니다.', {
           alternatives,
