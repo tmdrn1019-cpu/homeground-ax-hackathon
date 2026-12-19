@@ -27,6 +27,7 @@ export function flagTone(flag) {
 }
 
 export const ERROR_TEXT = {
+  DRIVER_BUSY: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.',
   SLOT_TAKEN: '같은 시간에 이미 예약이 있습니다.',
   STALE: '다른 관리자가 먼저 수정했습니다. 최신 내용을 다시 불러왔습니다.',
   DUPLICATE_TRIP: '같은 시간대에 겹치는 운행이 있습니다.',
@@ -37,7 +38,6 @@ export const ERROR_TEXT = {
   NOT_FOUND: '대상을 찾을 수 없습니다.',
   BUSY: '예약이나 진행 중인 운행이 있어 삭제할 수 없습니다.',
   VEHICLE_BUSY: '이미 운행 중인 차량입니다.',
-  DRIVER_BUSY: '이미 진행 중인 운행이 있습니다.',
   IN_USE: '이미 운행에 연결된 예약은 바꿀 수 없습니다.',
   TIME: '종료 시각은 시작보다 늦어야 합니다.',
   INVALID_CAR: '차량 정보를 확인해 주세요.',

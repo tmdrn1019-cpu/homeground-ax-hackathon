@@ -51,7 +51,7 @@ export default function ReservationForm({
   useEffect(() => {
     setServerConflict(null);
     setServerError(null);
-  }, [form.vehicle, form.startDate, form.startTime, form.stopDate, form.stopTime, editing?.id]);
+  }, [form.driver, form.vehicle, form.startDate, form.startTime, form.stopDate, form.stopTime, editing?.id]);
 
   const liveConflict = useMemo(
     () => computeConflictInfo(reservations, corporateList, {
@@ -63,7 +63,11 @@ export default function ReservationForm({
     [reservations, corporateList, form.vehicle, validation.startIso, validation.stopIso, editing?.id],
   );
 
-  const activeConflict = serverConflict || (liveConflict.conflicts.length > 0 ? liveConflict : null);
+  const driverId = isAdmin ? form.driver : actor?.id;
+  const driverBusy = reservations.some(r => !r.cancelled && r.id !== editing?.id &&
+    Number(r.driver) === Number(driverId) && Date.parse(r.start) < Date.parse(validation.stopIso) &&
+    Date.parse(r.stop) > Date.parse(validation.startIso));
+  const activeConflict = driverBusy ? { conflicts: [], altVehicles: [], nearestSlot: null } : serverConflict || (liveConflict.conflicts.length > 0 ? liveConflict : null);
 
   function updateField(patch) {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -264,7 +268,7 @@ export default function ReservationForm({
     </span>
   ) : null;
 
-  const conflictMessage = activeConflict
+  const conflictMessage = driverBusy ? "이미 예약한 시간입니다. 다른 시간대를 선택해 주세요." : activeConflict
     ? `${formatConflictMessage(activeConflict.conflicts, userMap, validation.startIso)}${editing ? ' 기존 예약은 유지됩니다.' : ''}`
     : '';
 

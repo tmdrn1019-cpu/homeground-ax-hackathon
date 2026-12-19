@@ -950,6 +950,10 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       const start = toKstIso(reserveForm.date, reserveForm.startTime);
       const stop = toKstIso(reserveForm.date, reserveForm.stopTime);
       setReserveForm((prev) => ({ ...prev, vehicleId: vehicleItem.id }));
+      if (findSlotConflict(reservations, { driver: actor?.id, start, stop })) {
+        setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
+        return;
+      }
       if (!vehicleItem.available) {
         const duration = Math.max(1, Math.round(getDurationHours(start, stop)));
         const preferFromHour = Number(reserveForm.startTime.slice(0, 2)) || 9;
@@ -969,7 +973,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
         setReserveConflict(null);
       }
     },
-    [reservations, reserveForm.date, reserveForm.startTime, reserveForm.stopTime, vehicleAvailability],
+    [actor?.id, reservations, reserveForm.date, reserveForm.startTime, reserveForm.stopTime, vehicleAvailability],
   );
 
   // S05 / S06: One-tap apply alternative slot (keeps destination & project intact!)
@@ -1002,6 +1006,11 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     const stop = toKstIso(reserveForm.date, reserveForm.stopTime);
     if (Date.parse(start) >= Date.parse(stop)) {
       showToast('종료 시간은 시작 시간보다 뒤여야 합니다.');
+      return;
+    }
+    if (findSlotConflict(reservations, { driver: actor?.id, start, stop })) {
+      setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
+      showToast('이미 예약한 시간입니다.');
       return;
     }
     const availItem = vehicleAvailability.find((v) => Number(v.id) === Number(targetVehicleId));
@@ -1037,7 +1046,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     }));
     setReserveConflict(null);
     go('S06');
-  }, [corporateVehicles, go, projects, recentProjectIds, reservations, reserveForm, showToast, userById, vehicleAvailability]);
+  }, [actor?.id, corporateVehicles, go, projects, recentProjectIds, reservations, reserveForm, showToast, userById, vehicleAvailability]);
 
   // S06: Confirm Reservation (POST /reservations)
   const submitReservation = useCallback(async () => {
@@ -1075,7 +1084,11 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       showToast('예약이 확정되었습니다.');
       go('S07');
     } catch (err) {
-      if (err?.status === 409) {
+      if (err?.code === 'DRIVER_BUSY' || err?.detail === 'DRIVER_BUSY') {
+        setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
+        go('S05');
+        showToast('이미 예약한 시간입니다.');
+      } else if (err?.status === 409) {
         const srvConflict = err.conflict ?? err.data?.conflict ?? err.data?.alternatives?.conflict ?? null;
         const srvAltSlot = normalizeAlternativeSlot(
           err.alternativeSlot ?? err.data?.alternativeSlot ?? err.data?.alternatives?.nearestSlot,
@@ -1142,6 +1155,9 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       const start = toKstIso(formVal.date, formVal.startTime);
       const stop = toKstIso(formVal.date, formVal.stopTime);
       if (Date.parse(start) >= Date.parse(stop)) return null;
+      if (findSlotConflict(reservations, { driver: target.driver, start, stop, excludeId: target.id })) {
+        return { message: '이미 예약한 시간입니다. 기존 예약은 유지됩니다.' };
+      }
       const conflict = findSlotConflict(reservations, {
         vehicle: vehicleId,
         start,
@@ -1235,7 +1251,10 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
         showToast('예약이 변경되었습니다.');
         go('S07');
       } catch (err) {
-        if (err?.status === 409) {
+        if (err?.code === 'DRIVER_BUSY' || err?.detail === 'DRIVER_BUSY') {
+          setEditReserveConflict({ message: '이미 예약한 시간입니다. 기존 예약은 유지됩니다.' });
+          showToast('이미 예약한 시간입니다.');
+        } else if (err?.status === 409) {
           const srvConflict = err.conflict ?? err.data?.conflict ?? err.data?.alternatives?.conflict ?? null;
           const srvAltSlot = normalizeAlternativeSlot(
             err.alternativeSlot ?? err.data?.alternativeSlot ?? err.data?.alternatives?.nearestSlot,

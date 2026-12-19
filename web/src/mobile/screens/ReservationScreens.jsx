@@ -194,9 +194,15 @@ export function ScreenS05({ c }) {
                 .filter(Boolean);
 
               return (
-                <div key={v.id} className="m-timeline-row">
+                <button
+                  type="button"
+                  key={v.id}
+                  className="m-timeline-row"
+                  aria-pressed={Number(vehicleId) === Number(v.id)}
+                  onClick={() => c.selectReserveVehicle(v)}
+                >
                   <span className="m-timeline-plate">{v.plate}</span>
-                  <div className="m-timeline-track">
+                  <span className="m-timeline-track">
                     {visibleBlocks.length === 0 && <span className="m-timeline-free-label">이용 가능</span>}
                     {visibleBlocks.map((b) => (
                       <span
@@ -208,8 +214,8 @@ export function ScreenS05({ c }) {
                         {b.driverName}
                       </span>
                     ))}
-                  </div>
-                </div>
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -217,7 +223,7 @@ export function ScreenS05({ c }) {
       </>
     ),
     cta: {
-      label: '선택한 차량으로 계속',
+      label: c.vehicleById(vehicleId) ? c.vehicleById(vehicleId).plate + ' 차량으로 계속' : '선택한 차량으로 계속',
       onClick: c.continueToReserveConfirm,
     },
   };

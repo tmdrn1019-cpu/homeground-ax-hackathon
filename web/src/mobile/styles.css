@@ -1297,3 +1297,33 @@
     padding: 0 14px;
   }
 }
+
+.m-main > .m-selected-vehicle {
+  position: sticky;
+  top: -18px;
+  z-index: 5;
+  flex: none;
+  padding: 8px 10px;
+  border-radius: 18px;
+  background: rgba(245, 248, 254, 0.92);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 14px rgba(31, 46, 98, .12);
+}
+.m-main:has(> .m-selected-vehicle) { scroll-padding-top: 110px; }
+
+button.m-timeline-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.m-timeline-row[aria-pressed="true"] .m-timeline-track {
+  outline: 2px solid var(--m-brand);
+  outline-offset: 2px;
+}

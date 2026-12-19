@@ -160,29 +160,29 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
   // 2. S28 사원(데모A) 그 차량 예약 (09:00~11:00)
   const first = await staff.post('/reservations', {
     vehicle: carId,
-    start: '2026-12-19T09:00:00+09:00',
-    stop: '2026-12-19T11:00:00+09:00',
+    start: '2026-12-20T09:00:00+09:00',
+    stop: '2026-12-20T11:00:00+09:00',
     project: 1,
     destination: '판교',
   });
   assert.ok(first.id);
 
-  // 3. 같은 시간 다른 예약 시도 -> 409 SLOT_TAKEN -> 대안(nearestSlot) 한 번으로 성공
+  // 3. 같은 시간 다른 예약 시도 -> 409 DRIVER_BUSY -> 대안(nearestSlot) 한 번으로 성공
   const clashBody = {
     vehicle: carId,
-    start: '2026-12-19T09:00:00+09:00',
-    stop: '2026-12-19T11:00:00+09:00',
+    start: '2026-12-20T09:00:00+09:00',
+    stop: '2026-12-20T11:00:00+09:00',
     project: 2,
     destination: '수원',
   };
-  await assert.rejects(staff.post('/reservations', clashBody), { status: 409, detail: 'SLOT_TAKEN' });
+  await assert.rejects(staff.post('/reservations', clashBody), { status: 409, detail: 'DRIVER_BUSY' });
   const list1 = await staff.get('/reservations');
   const alt = computeConflictInfo(list1, corporateVehicles(vehicles), {
     vehicleId: carId,
     startIso: clashBody.start,
     stopIso: clashBody.stop,
   });
-  assert.equal(alt.nearestSlot.start, '2026-12-19T11:00:00+09:00');
+  assert.equal(alt.nearestSlot.start, '2026-12-20T11:00:00+09:00');
   const second = await staff.post('/reservations', {
     ...clashBody,
     start: alt.nearestSlot.start,
@@ -194,10 +194,10 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
   await assert.rejects(
     staff.put(`/reservations/${second.id}`, {
       ...clashBody,
-      start: '2026-12-19T10:00:00+09:00',
-      stop: '2026-12-19T12:00:00+09:00',
+      start: '2026-12-20T10:00:00+09:00',
+      stop: '2026-12-20T12:00:00+09:00',
     }),
-    { status: 409, detail: 'SLOT_TAKEN' },
+    { status: 409, detail: 'DRIVER_BUSY' },
   );
 
   // 5. S30 내 예약 취소
@@ -277,10 +277,10 @@ test('U2: 서버 409 alternativeSlot / alternativeVehicles 우선 반영 및 미
   assert.equal(fallback.nearestSlot.stop, '2026-12-19T16:00:00+09:00');
   assert.ok(fallback.altVehicles.some((v) => v.id === 3));
 
-  // 3) Mock 서버의 409 응답도 conflict / alternativeSlot / alternativeVehicles를 포함
+  // 3) Mock 서버의 409 응답도 conflict / alternativeSlot / alternativeVehicles를 포함 (다른 직원 시도 -> SLOT_TAKEN)
   let caught = null;
   try {
-    await s.client(DEMO_A).post('/reservations', {
+    await s.client(2).post('/reservations', {
       vehicle: 1,
       start: '2026-12-19T11:00:00+09:00',
       stop: '2026-12-19T13:00:00+09:00',

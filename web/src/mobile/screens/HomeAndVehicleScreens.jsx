@@ -301,7 +301,11 @@ export function ScreenS02({ c }) {
 export function ScreenS03({ c }) {
   const myRes = c.myTodayReservation;
   const reservedVehicle = myRes ? c.vehicleById(myRes.vehicle) : c.corporateVehicles[0];
-  const otherVehicles = c.corporateVehicles.filter((v) => !reservedVehicle || v.id !== reservedVehicle.id);
+  function selectCar(id) {
+    c.setSelectedVehicleId(id);
+    c.setReserveForm(prev => ({ ...prev, vehicleId: id }));
+    c.setReserveConflict(null);
+  }
   const selectedCar = c.vehicleById(c.selectedVehicleId) || reservedVehicle;
   const selectedShort = selectedCar?.shortModel || selectedCar?.model?.split(' ').slice(-1)[0] || '차량';
 
@@ -327,17 +331,22 @@ export function ScreenS03({ c }) {
             }}
           />
 
-          <SectionHeading
-            icon={<CarIcon size={17} />}
-            title={myRes ? '예약 차량' : '최근 이용 차량'}
-          />
+        </GlassPanel>
 
+        {selectedCar && (
+          <div className="m-selected-vehicle" role="status" aria-atomic="true">
+            <VehicleCard vehicle={selectedCar} selected badge="선택됨" />
+          </div>
+        )}
+
+        <GlassPanel>
+          <SectionHeading icon={<CarIcon size={17} />} title="법인차량 목록" />
           {reservedVehicle && (
-            <VehicleCard
-              vehicle={reservedVehicle}
-              badge={Number(c.selectedVehicleId) === Number(reservedVehicle.id) ? '선택됨' : '선택'}
-              selected={Number(c.selectedVehicleId) === Number(reservedVehicle.id)}
-              onClick={() => c.setSelectedVehicleId(reservedVehicle.id)}
+            <InfoRow
+              icon={<CarIcon size={17} />}
+              label={`${reservedVehicle.model} · ${reservedVehicle.plate}`}
+              pill={myRes ? '내 예약' : '최근 이용'}
+              onClick={() => selectCar(reservedVehicle.id)}
             />
           )}
 
@@ -355,12 +364,8 @@ export function ScreenS03({ c }) {
               />
             </>
           )}
-        </GlassPanel>
 
-        <GlassPanel>
-          <SectionHeading icon={<CarIcon size={17} />} title="다른 차량" />
-
-          {otherVehicles.map((v, idx) => {
+          {c.corporateVehicles.filter(v => v.id !== reservedVehicle?.id).map((v, idx) => {
             const busyByOther = findSlotConflict(c.reservations, {
               vehicle: v.id,
               start: nowStart,
@@ -378,7 +383,7 @@ export function ScreenS03({ c }) {
                   disabled={Boolean(busyByOther)}
                   badge={busyByOther ? '예약 중' : isSelected ? '선택됨' : '예약 가능'}
                   onClick={() => {
-                    if (!busyByOther) c.setSelectedVehicleId(v.id);
+                    if (!busyByOther) selectCar(v.id);
                   }}
                 />
               );
@@ -390,7 +395,7 @@ export function ScreenS03({ c }) {
                 label={`${v.shortModel || v.model} · ${v.plate}`}
                 pill={isSelected ? '선택됨' : undefined}
                 value={isSelected ? undefined : busyByOther ? '예약 중' : '예약 가능'}
-                onClick={busyByOther ? undefined : () => c.setSelectedVehicleId(v.id)}
+                onClick={busyByOther ? undefined : () => selectCar(v.id)}
               />
             );
           })}

@@ -224,3 +224,30 @@
     transform: translateY(0);
   }
 }
+
+.route-return-field {
+  display: block;
+  margin-top: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.route-return-field input {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 46px;
+  padding: 0 8px;
+  margin-top: 6px;
+  border: 1px solid #9cb2d1;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #172943;
+  font: inherit;
+  font-size: 16px;
+}
+
+.route-return-field small[role="alert"] { color: #a12525; }
+.route-apply-btn:disabled { cursor: default; }
+.route-apply-btn:disabled:not(.is-applied) { opacity: .55; }
