@@ -17,6 +17,7 @@ import Settlement from './screens/Settlement.jsx';
 import Vehicles from './screens/Vehicles.jsx';
 import Maintenance from './screens/Maintenance.jsx';
 import Stats from './screens/Stats.jsx';
+import AiAgent from './screens/AiAgent.jsx';
 
 // screen id → { 화면, 주소, 메뉴 이름·아이콘, 역할 }. parent가 있으면 그 메뉴가 선택된 것으로 표시.
 export const SCREENS = {
@@ -31,6 +32,7 @@ export const SCREENS = {
   'adm-settlement': { C: Settlement, path: '/admin/settlement', menu: '경비 정산', icon: 'wallet', role: 'admin' },
   'adm-maintenance': { C: Maintenance, path: '/admin/maintenance', menu: '정비 관리', icon: 'tool', role: 'admin' },
   'adm-stats': { C: Stats, path: '/admin/stats', menu: '운영 통계', icon: 'chart', role: 'admin' },
+  'adm-agent': { C: AiAgent, path: '/admin/agent', menu: 'AI 에이전트', icon: 'doc', role: 'admin' },
 };
 const HOME = { employee: 'emp-trips', admin: 'adm-trips' };
 
