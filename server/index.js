@@ -8,6 +8,9 @@ import lookupRouter from './routes/lookup.js';
 import vehiclesRouter from './routes/vehicles.js';
 import tripsRouter from './routes/trips.js';
 import reservationsRouter from './routes/reservations.js';
+import adminRouter from './routes/admin.js';
+import employeeRouter from './routes/employee.js';
+import exportRouter from './routes/export.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const rootDir = path.resolve(path.dirname(__filename), '..');
@@ -33,6 +36,9 @@ app.use('/api', lookupRouter);
 app.use('/api/vehicles', vehiclesRouter);
 app.use('/api/trips', tripsRouter);
 app.use('/api/reservations', reservationsRouter);
+app.use('/api/admin', adminRouter);
+app.use('/api/employee', employeeRouter);
+app.use('/api/export', exportRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: '요청한 API를 찾을 수 없습니다.' });
