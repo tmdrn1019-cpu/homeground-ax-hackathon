@@ -26,9 +26,11 @@ import {
 } from './ops/operatingCost.mjs';
 import MonthlyOperatingCost from './ops/MonthlyOperatingCost.jsx';
 import DispatchComparison from './ops/DispatchComparison.jsx';
+import FinanceAgent from './ops/FinanceAgent.jsx';
+import { buildFinanceChatSettings } from './ops/financeSnapshot.mjs';
 
 export default function Stats() {
-  const { api, vehicles, vehicleMap, userMap, toast } = useDesktop();
+  const { api, go, vehicles, vehicleMap, userMap, toast } = useDesktop();
   const [month, setMonth] = useState(() => todayKst().slice(0, 7));
   const [vehicleFilter, setVehicleFilter] = useState(null);
   const [view, setView] = useState('summary'); // 'summary' (S40) | 'compare' (S50) | 'monthly-cost' | 'dispatch' | 'detail' (S51)
@@ -253,6 +255,51 @@ export default function Stats() {
     includePendingReview,
   ]);
 
+  const prevManualCosts = useMemo(
+    () => (dataMode === 'live' ? readStoredJson(`${STORAGE_KEYS.manualCostsPrefix}${prevMonth}`, {}) : null),
+    [dataMode, prevMonth],
+  );
+
+  const financeChatSettings = useMemo(
+    () => buildFinanceChatSettings({
+      mode: dataMode,
+      fuelPriceMode,
+      fuelRegion,
+      fuelPrices,
+      manualCosts: dataMode === 'demo' ? demoManualOverride : liveManualCosts,
+      prevManualCosts,
+      vehicleSpecOverrides,
+      demoOptions,
+      includePendingReview,
+    }),
+    [
+      dataMode,
+      fuelPriceMode,
+      fuelRegion,
+      fuelPrices,
+      demoManualOverride,
+      liveManualCosts,
+      prevManualCosts,
+      vehicleSpecOverrides,
+      demoOptions,
+      includePendingReview,
+    ],
+  );
+
+  function handleAgentAction(action) {
+    if (!action) return;
+    if (action.tab === 'dispatch') {
+      setView('dispatch');
+    } else if (action.tab === 'monthly') {
+      setView('monthly-cost');
+    } else if (action.tab === 'review') {
+      if (action.tripId != null) go?.('adm-trip', { id: Number(action.tripId) });
+      else go?.('adm-trips');
+    } else if (action.tab === 'reservation') {
+      go?.('adm-reservations');
+    }
+  }
+
   const filteredTrips = useMemo(
     () => filterTripsForStats(trips, vehicleMap, vehicleFilter),
     [trips, vehicleMap, vehicleFilter],
@@ -350,6 +397,13 @@ export default function Stats() {
 
   return (
     <>
+      <FinanceAgent
+        api={api}
+        month={month}
+        settings={financeChatSettings}
+        onAction={handleAgentAction}
+      />
+
       <PageHead
         title={headerMeta.title}
         icon={headerMeta.icon}
