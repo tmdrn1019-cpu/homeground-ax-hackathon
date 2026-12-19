@@ -20,6 +20,7 @@ import {
   readRecentUserIds,
   splitHighlightParts,
 } from './entryDirectory.mjs';
+import SsoLogin from './SsoLogin.jsx';
 
 const PAGE_STEP = 60;
 
@@ -47,6 +48,7 @@ export default function Entry({ fixedActor, onEnter, onMobile }) {
   const [roleFilter, setRoleFilter] = useState('all'); // 'all' | 'staff' | 'admin'
   const [visibleLimit, setVisibleLimit] = useState(PAGE_STEP);
   const [picked, setPicked] = useState(fixedActor || null);
+  const [showDirectory, setShowDirectory] = useState(Boolean(fixedActor));
   const [activeIdx, setActiveIdx] = useState(-1);
   const [recentIds, setRecentIds] = useState(() => readRecentUserIds());
 
@@ -187,9 +189,10 @@ export default function Entry({ fixedActor, onEnter, onMobile }) {
   return (
     <>
       <PageHead
-        title="사용할 화면을 선택하세요"
+        title={showDirectory ? '사용할 화면을 선택하세요' : '로그인'}
         icon="doc"
         actions={(
+          <>
           <a
             href="/m"
             className="dk-btn dk-btn-secondary"
@@ -203,12 +206,25 @@ export default function Entry({ fixedActor, onEnter, onMobile }) {
           >
             모바일 화면 (/m)
           </a>
+          </>
         )}
       >
         <p className="dk-muted" style={{ margin: '6px 0 0', fontSize: 14 }}>
-          부서·팀을 선택하거나 이름·팀명·초성(예: ㄱㅊㅅ)으로 직원을 빠르게 찾은 뒤 화면으로 이동하세요.
+          {showDirectory
+            ? '부서·팀을 선택하거나 이름·팀명·초성(예: ㄱㅊㅅ)으로 직원을 빠르게 찾은 뒤 화면으로 이동하세요.'
+            : '사내 계정(사번)으로 로그인하면 내 역할에 맞는 화면으로 바로 이동합니다.'}
         </p>
       </PageHead>
+
+      {!showDirectory && (
+        <SsoLogin
+          users={rawUsers}
+          onEnter={(u, role) => { pushRecentUserId(u.id); onEnter(u, role); }}
+          onSkip={() => setShowDirectory(true)}
+        />
+      )}
+
+      {showDirectory && (<>
 
       {!fixedActor && (
         <Panel className="dk-entry-panel">
@@ -538,6 +554,7 @@ export default function Entry({ fixedActor, onEnter, onMobile }) {
       <p className="dk-muted" style={{ margin: 0, fontSize: 13 }}>
         데모용 직원 선택입니다. 권한은 서버가 다시 확인합니다.
       </p>
+      </>)}
     </>
   );
 }

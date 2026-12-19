@@ -259,3 +259,11 @@ export function pushRecentUserId(userId) {
   }
   return next;
 }
+
+// 데모 SSO: 사번(대소문자·공백 무시)으로 재직 직원을 찾는다. 비밀번호 검증은 실제 SSO(IdP)가 맡는다.
+// shortcut: 비밀번호를 확인하지 않는 데모 흐름, 실서비스는 사내 IdP(OIDC/SAML) 리다이렉트로 교체.
+export function findSsoUser(users = [], employeeCode = '') {
+  const code = String(employeeCode).trim().toUpperCase();
+  if (!code) return null;
+  return users.find((u) => String(u.employee_code || '').toUpperCase() === code && u.active !== 0) || null;
+}
