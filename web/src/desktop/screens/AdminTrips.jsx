@@ -25,7 +25,7 @@ const REVIEW_OPTIONS = [
 ];
 
 function flagTone(flag) {
-  return flag === 'SAME_PHOTO' || flag === 'ZERO' ? 'danger' : 'warning';
+  return flag === 'SAME_PHOTO' || flag === 'ZERO' || flag === 'ISSUE_REPORTED' ? 'danger' : 'warning';
 }
 
 export default function AdminTrips() {
@@ -186,14 +186,25 @@ export default function AdminTrips() {
     {
       key: 'flags',
       label: '검증 사유',
-      width: 136,
+      width: 168,
       render: (r) => {
         const list = flagsOf(r);
-        if (!list.length) return <span className="dk-muted">없음</span>;
+        const issueText = String(r.issue_report || '').trim();
+        if (!list.length && !issueText) return <span className="dk-muted">없음</span>;
         return (
-          <span className="dk-badges">
-            {list.map((f) => <Badge key={f} tone={flagTone(f)}>{FLAG_LABEL[f] || f}</Badge>)}
-          </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className="dk-badges">
+              {list.map((f) => <Badge key={f} tone={flagTone(f)}>{FLAG_LABEL[f] || f}</Badge>)}
+            </span>
+            {issueText && (
+              <span
+                title={issueText}
+                style={{ fontSize: 12, color: '#B42318', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 160 }}
+              >
+                {issueText}
+              </span>
+            )}
+          </div>
         );
       },
     },
@@ -296,29 +307,45 @@ export default function AdminTrips() {
         )}
       >
         <AsyncView state={tripsState}>
-          {() => (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <DataTable
-                columns={columns}
-                rows={paged.rows}
-                selectedKey={topPriorityRow && topPriorityRow.review !== 'checked' ? topPriorityRow.id : undefined}
-                onRowClick={(r) => go('adm-trip', { id: r.id })}
-                emptyText="조건에 맞는 운행기록이 없습니다"
-              />
-              <Pager page={paged.page} pages={paged.pages} onChange={onPageChange} />
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
-                <Button onClick={() => go('adm-logbook')}>법인 운행기록부</Button>
-                <Button onClick={() => go('adm-settlement')}>개인 경비 정산서</Button>
-                <Button
-                  variant="primary"
-                  disabled={!topPriorityRow}
-                  onClick={() => topPriorityRow && go('adm-trip', { id: topPriorityRow.id })}
-                >
-                  선택 기록 검토
-                </Button>
+          {() => {
+            const reportedPending = filtered.filter((t) => String(t.issue_report || '').trim() && t.review !== 'checked');
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {reportedPending.length > 0 && (
+                  <Notice tone="danger">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                      <span>
+                        반납 시 차량 문제사항이 보고된 미확인 운행이 <strong>{reportedPending.length}건</strong> 있습니다.
+                        ({String(reportedPending[0].issue_report).slice(0, 60)})
+                      </span>
+                      <Button onClick={() => go('adm-trip', { id: reportedPending[0].id })}>
+                        문제 보고 확인
+                      </Button>
+                    </div>
+                  </Notice>
+                )}
+                <DataTable
+                  columns={columns}
+                  rows={paged.rows}
+                  selectedKey={topPriorityRow && topPriorityRow.review !== 'checked' ? topPriorityRow.id : undefined}
+                  onRowClick={(r) => go('adm-trip', { id: r.id })}
+                  emptyText="조건에 맞는 운행기록이 없습니다"
+                />
+                <Pager page={paged.page} pages={paged.pages} onChange={onPageChange} />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+                  <Button onClick={() => go('adm-logbook')}>법인 운행기록부</Button>
+                  <Button onClick={() => go('adm-settlement')}>개인 경비 정산서</Button>
+                  <Button
+                    variant="primary"
+                    disabled={!topPriorityRow}
+                    onClick={() => topPriorityRow && go('adm-trip', { id: topPriorityRow.id })}
+                  >
+                    선택 기록 검토
+                  </Button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          }}
         </AsyncView>
       </Panel>
 

@@ -768,6 +768,8 @@ export function createRouter({ db, providers }) {
     const odo2 = parseOdo(body.odo, 'odo');
     const acknowledge = Boolean(body.acknowledge);
     const manualConfirmed = Boolean(body.manualConfirmed || body.acknowledge);
+    const rawIssue = body.issueReport ?? body.issue_report ?? '';
+    const issueReport = typeof rawIssue === 'string' ? rawIssue.trim().slice(0, 1000) : '';
     const now = nowKst();
 
     withTransaction(db, () => {
@@ -792,7 +794,8 @@ export function createRouter({ db, providers }) {
         });
       }
 
-      const { flags, endPhoto } = validateTripCompletion(db, t, t.start, stopIso, t.odo1, odo2);
+      const tripWithIssue = { ...t, issue_report: issueReport || t.issue_report || '' };
+      const { flags, endPhoto } = validateTripCompletion(db, tripWithIssue, t.start, stopIso, t.odo1, odo2);
       if (
         endPhoto.first_odo !== null &&
         endPhoto.confidence !== null &&
@@ -820,9 +823,9 @@ export function createRouter({ db, providers }) {
 
       db.prepare(
         `UPDATE trips
-         SET stop = ?, odo2 = ?, destination = ?, flags = ?, state = 'done', version = version + 1, updated_at = ?
+         SET stop = ?, odo2 = ?, destination = ?, issue_report = ?, flags = ?, state = 'done', version = version + 1, updated_at = ?
          WHERE id = ?`
-      ).run(stopIso, odo2, destination, flags.join(','), now, id);
+      ).run(stopIso, odo2, destination, tripWithIssue.issue_report, flags.join(','), now, id);
     });
 
     res.json(getTripDetail(db, actor, id));

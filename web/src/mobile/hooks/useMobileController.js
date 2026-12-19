@@ -70,6 +70,7 @@ function createEmptyTripDraft() {
     endPhoto: null,
     receiptPhoto: null,
     fuel: null, // { liters, amount, card }
+    issueReport: '',
     acknowledged: false,
     expenseSubmitted: false,
     state: 'draft',
@@ -1314,6 +1315,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
           odo: odo2,
           acknowledge: Boolean(tripDraft.acknowledged),
           manualConfirmed: Boolean(tripDraft.endPhoto?.manualConfirmed),
+          issueReport: String(tripDraft.issueReport || '').trim(),
         });
         setCompletedTrip(finished);
       }

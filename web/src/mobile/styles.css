@@ -1164,3 +1164,51 @@ button.m-timeline-row {
   outline: 2px solid var(--m-brand);
   outline-offset: 2px;
 }
+
+
+/* Return vehicle issue report (S17) */
+.m-issue-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.m-issue-chip {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(20, 33, 61, 0.14);
+  background: rgba(255, 255, 255, 0.72);
+  color: #172943;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.m-issue-chip.is-active {
+  background: #003b90;
+  border-color: #003b90;
+  color: #ffffff;
+}
+
+.m-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(20, 33, 61, 0.14);
+  background: rgba(237, 241, 246, 0.85);
+  color: #172943;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.m-textarea:focus {
+  border-color: #003b90;
+  background: rgba(255, 255, 255, 0.92);
+}

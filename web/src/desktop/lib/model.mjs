@@ -11,6 +11,11 @@ export const FLAG_LABEL = {
   MANUAL: '수기 입력',
   EDITED: '직원 수정',
   GAP: '직전 반납값 불일치',
+  CONTINUITY_MISMATCH: '직전 반납값 불일치',
+  LOW_CONFIDENCE: 'AI 신뢰도 낮음',
+  LARGE_JUMP: '장거리 급증',
+  EXIF_MISSING: '촬영시각 미확인',
+  ISSUE_REPORTED: '차량 이상 보고',
 };
 
 export const ERROR_TEXT = {

@@ -222,7 +222,7 @@ export default function TripReview({ params }) {
             <Badge tone={isPersonal ? 'neutral' : 'info'}>{isPersonal ? '개인차량' : '법인차량'}</Badge>
             <Badge tone={REVIEW[trip.review]?.tone || 'neutral'}>{REVIEW[trip.review]?.label || trip.review}</Badge>
             {flags.map((f) => (
-              <Badge key={f} tone={f === 'SAME_PHOTO' || f === 'ZERO' ? 'danger' : 'warning'}>
+              <Badge key={f} tone={f === 'SAME_PHOTO' || f === 'ZERO' || f === 'ISSUE_REPORTED' ? 'danger' : 'warning'}>
                 {FLAG_LABEL[f] || f}
               </Badge>
             ))}
@@ -238,6 +238,11 @@ export default function TripReview({ params }) {
             {/* S34 개인차량 증빙 재확인 레이아웃: 상단 요약 + 중단 출발/도착 사진 + 하단 버튼 바 */}
             <Panel>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                {String(trip.issue_report || '').trim() && (
+                  <Notice tone="danger">
+                    <strong>반납 시 보고된 차량 문제사항:</strong> {trip.issue_report}
+                  </Notice>
+                )}
                 {sameOrZeroWarning && (
                   <Notice tone="warning">같은 사진이 두 번 등록됐습니다. 0 km가 맞는지 확인하세요.</Notice>
                 )}
@@ -318,6 +323,11 @@ export default function TripReview({ params }) {
         ) : (
           <>
             {/* S32 법인차량 운행 검증 레이아웃: 상단 출발/도착 2패널 + 하단 정보·버튼 바 */}
+            {String(trip.issue_report || '').trim() && (
+              <Notice tone="danger">
+                <strong>반납 시 보고된 차량 문제사항:</strong> {trip.issue_report}
+              </Notice>
+            )}
             {sameOrZeroWarning && (
               <Notice tone="danger">같은 사진이 두 번 등록됐습니다. 0 km가 맞는지 확인하세요.</Notice>
             )}
@@ -382,6 +392,11 @@ export default function TripReview({ params }) {
                           ? `${details.liters ?? '-'} L / ${won(details.amount)}`
                           : '없음',
                         'fuel',
+                      ],
+                      String(trip.issue_report || '').trim() && [
+                        '반납 시 문제사항',
+                        <span style={{ color: '#B42318', fontWeight: 700 }}>{trip.issue_report}</span>,
+                        'doc',
                       ],
                     ]}
                   />

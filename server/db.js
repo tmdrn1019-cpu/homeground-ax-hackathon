@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS trips (
   review TEXT NOT NULL DEFAULT 'pending' CHECK(review IN ('pending', 'attention', 'checked')),
   flags TEXT NOT NULL DEFAULT '',
   details TEXT NOT NULL DEFAULT '{}',
+  issue_report TEXT NOT NULL DEFAULT '',
   prev_arrival_odo INTEGER,
   version INTEGER NOT NULL DEFAULT 1,
   created_at TEXT DEFAULT CURRENT_TIMESTAMP,
@@ -228,6 +229,11 @@ export function openDatabase(dbPath = process.env.DB_PATH || 'data/app.db') {
 
 export function initSchema(db) {
   db.exec(SCHEMA_SQL);
+  // Safe additive migration for existing SQLite databases created before issue_report existed
+  const cols = db.prepare('PRAGMA table_info(trips)').all();
+  if (!cols.some((c) => c.name === 'issue_report')) {
+    db.exec("ALTER TABLE trips ADD COLUMN issue_report TEXT NOT NULL DEFAULT ''");
+  }
 }
 
 export function seedDemoData(db) {

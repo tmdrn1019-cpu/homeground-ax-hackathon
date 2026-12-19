@@ -738,6 +738,42 @@ export function ScreenS17({ c }) {
             />
           )}
         </GlassPanel>
+
+        <GlassPanel>
+          <SectionHeading icon={<DocIcon size={17} />} title="반납 시 차량 문제사항 (선택)" />
+          <div className="m-issue-chips" role="group" aria-label="자주 발생하는 문제사항 빠른 선택">
+            {['외관 스크래치', '타이어/공기압', '경고등 점등', '실내 오염', '기타 이상'].map((tag) => {
+              const cur = String(c.tripDraft.issueReport || '');
+              const active = cur.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  className={`m-issue-chip ${active ? 'is-active' : ''}`}
+                  onClick={() => {
+                    c.setTripDraft((prev) => {
+                      const text = String(prev.issueReport || '').trim();
+                      if (text.includes(tag)) return prev;
+                      return { ...prev, issueReport: text ? `${text}, ${tag}` : tag };
+                    });
+                  }}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+          <textarea
+            id="s17-issue-report"
+            className="m-textarea"
+            rows={3}
+            maxLength={1000}
+            value={c.tripDraft.issueReport || ''}
+            onChange={(e) => c.setTripDraft((prev) => ({ ...prev, issueReport: e.target.value }))}
+            placeholder="이상이 없으면 비워 두세요. 입력 시 관리자에게 자동 보고됩니다. (예: 우측 범퍼 스크래치, 경고등 점등)"
+          />
+          <p className="m-helper">입력한 문제사항은 운행 완료와 동시에 P&amp;C 관리자 페이지에 보고됩니다.</p>
+        </GlassPanel>
       </>
     ),
     cta: {
@@ -957,6 +993,16 @@ export function ScreenS52({ c }) {
             <p className="m-helper">등록된 주유 내역이 없습니다.</p>
           )}
         </GlassPanel>
+
+        {String(c.tripDraft.issueReport || c.completedTrip?.issue_report || '').trim() && (
+          <GlassPanel>
+            <SectionHeading icon={<DocIcon size={17} />} title="반납 문제사항 보고" />
+            <InfoRow icon={<DocIcon size={17} />} label="보고 상태" pill="관리자 보고됨" pillTone="warn" />
+            <p className="m-helper" style={{ color: '#172943', marginTop: 6 }}>
+              {String(c.tripDraft.issueReport || c.completedTrip?.issue_report || '').trim()}
+            </p>
+          </GlassPanel>
+        )}
       </>
     ),
     cta: {

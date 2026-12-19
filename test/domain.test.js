@@ -295,3 +295,73 @@ test('Reservation concurrency, rollback on failed PUT, boundary slots, cancel & 
     await srv.stop();
   }
 });
+
+test('Return issue report is saved on finish, flagged as ISSUE_REPORTED for admin, and excluded from batch confirm', async () => {
+  const srv = await startTestServer({
+    ocrOptions: {
+      customDashboardAnalyzer: async (_buf, _mime, ctx) => ({
+        odometer: ctx.kind === 'start' ? 25000 : 25050,
+        unit: 'km',
+        readable: true,
+        confidence: 0.98,
+        evidence: 'clear',
+        reason: null,
+      }),
+    },
+  });
+
+  try {
+    const draft = await srv.req('/trips', {
+      method: 'POST',
+      user: 1,
+      body: { vehicle: 1, project: 1, origin: '본사', destination: '판교' },
+    });
+    const id = draft.data.id;
+    await srv.uploadPhoto(id, 'start', makeTestPng(71));
+    await srv.req(`/trips/${id}/start`, {
+      method: 'POST',
+      user: 1,
+      body: { at: '2026-12-19T09:00:00+09:00', odo: 25000 },
+    });
+    await srv.uploadPhoto(id, 'end', makeTestPng(72));
+
+    const finished = await srv.req(`/trips/${id}/finish`, {
+      method: 'POST',
+      user: 1,
+      body: {
+        at: '2026-12-19T10:30:00+09:00',
+        odo: 25050,
+        issueReport: '우측 범퍼 스크래치, 타이어 공기압 경고등 점등',
+      },
+    });
+    assert.equal(finished.status, 200);
+    assert.equal(finished.data.issue_report, '우측 범퍼 스크래치, 타이어 공기압 경고등 점등');
+    assert.ok(finished.data.flags_list.includes('ISSUE_REPORTED'));
+    assert.ok(finished.data.warnings.some((w) => w.code === 'ISSUE_REPORTED' && w.message.includes('우측 범퍼 스크래치')));
+
+    // Admin list & detail both expose issue_report
+    const adminList = await srv.req('/trips?month=2026-12&sort=review', { user: 3 });
+    assert.equal(adminList.status, 200);
+    const listed = adminList.data.find((t) => t.id === id);
+    assert.equal(listed.issue_report, '우측 범퍼 스크래치, 타이어 공기압 경고등 점등');
+    assert.ok(listed.flags_list.includes('ISSUE_REPORTED'));
+
+    // Batch confirm must SKIP this trip because ISSUE_REPORTED flag requires manual admin check
+    const batch = await srv.req('/reviews/batch', { method: 'POST', user: 3, body: { tripIds: [id] } });
+    assert.equal(batch.status, 200);
+    assert.equal(batch.data.confirmed.length, 0);
+    assert.equal(batch.data.skipped[0].reason, 'HAS_FLAGS');
+
+    // Admin manual review confirms and preserves issue_report
+    const reviewed = await srv.req(`/trips/${id}/review`, {
+      method: 'PATCH',
+      user: 3,
+      body: { version: finished.data.version, review: 'checked', reason: '정비팀 전달 완료' },
+    });
+    assert.equal(reviewed.status, 200);
+    assert.equal(reviewed.data.review, 'checked');
+    assert.equal(reviewed.data.issue_report, '우측 범퍼 스크래치, 타이어 공기압 경고등 점등');
+  } finally {
+    await srv.stop();
+  }
+});
