@@ -7,6 +7,7 @@ import ocrRouter from './routes/ocr.js';
 import lookupRouter from './routes/lookup.js';
 import vehiclesRouter from './routes/vehicles.js';
 import tripsRouter from './routes/trips.js';
+import reservationsRouter from './routes/reservations.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const rootDir = path.resolve(path.dirname(__filename), '..');
@@ -31,6 +32,7 @@ app.use('/api/ocr', ocrRouter);
 app.use('/api', lookupRouter);
 app.use('/api/vehicles', vehiclesRouter);
 app.use('/api/trips', tripsRouter);
+app.use('/api/reservations', reservationsRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: '요청한 API를 찾을 수 없습니다.' });

@@ -5,6 +5,7 @@ import MobileHome from './MobileHome.jsx';
 import MobileStart from './MobileStart.jsx';
 import MobileArrive from './MobileArrive.jsx';
 import MobileNewVehicle from './MobileNewVehicle.jsx';
+import ReservationsPage from '../reservations/ReservationsPage.jsx';
 import { STORAGE_USER_KEY } from './mobileUtils.js';
 import './mobile.css';
 
@@ -163,6 +164,7 @@ export default function MobileRoutes() {
         <Route path="start" element={<MobileStart user={currentUser} />} />
         <Route path="arrive/:id" element={<MobileArrive user={currentUser} />} />
         <Route path="vehicles/new" element={<MobileNewVehicle user={currentUser} />} />
+        <Route path="reservations" element={<ReservationsPage mode="mobile" user={currentUser} />} />
         <Route path="*" element={<Navigate to="/m" replace />} />
       </Routes>
 

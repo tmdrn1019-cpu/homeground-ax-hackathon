@@ -1,5 +1,6 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
 import MobileRoutes from './pages/mobile/MobileRoutes.jsx';
+import ReservationsPage from './pages/reservations/ReservationsPage.jsx';
 
 function Placeholder({ title }) {
   return (
@@ -32,6 +33,7 @@ function EmployeeRoutes() {
     <main className="page-shell">
       <Routes>
         <Route index element={<Placeholder title="일반 사원" />} />
+        <Route path="reservations" element={<ReservationsPage mode="employee" />} />
         {/* T3/T4: web/src/pages/employee/ 화면을 여기에 추가 */}
       </Routes>
     </main>
@@ -43,6 +45,7 @@ function AdminRoutes() {
     <main className="page-shell">
       <Routes>
         <Route index element={<Placeholder title="관리자" />} />
+        <Route path="reservations" element={<ReservationsPage mode="admin" />} />
         {/* T3/T4: web/src/pages/admin/ 화면을 여기에 추가 */}
       </Routes>
     </main>
