@@ -27,11 +27,12 @@ export function locateTemplatePath(kind, customDir = process.env.TEMPLATES_DIR) 
     candidates.push(path.resolve(customDir, `${kind}.xlsx`));
     if (fs.existsSync(customDir) && fs.statSync(customDir).isDirectory()) {
       for (const name of fs.readdirSync(customDir)) {
-        if (!name.toLowerCase().endsWith('.xlsx')) continue;
-        if (kind === 'corporate' && (name.includes('운행') || name.toLowerCase().includes('corporate'))) {
+        const nfc = name.normalize('NFC');
+        if (!nfc.toLowerCase().endsWith('.xlsx')) continue;
+        if (kind === 'corporate' && (nfc.includes('운행') || nfc.toLowerCase().includes('corporate'))) {
           candidates.push(path.join(customDir, name));
         }
-        if (kind === 'personal' && (name.includes('경비') || name.includes('개인') || name.toLowerCase().includes('personal'))) {
+        if (kind === 'personal' && (nfc.includes('경비') || nfc.includes('개인') || nfc.toLowerCase().includes('personal'))) {
           candidates.push(path.join(customDir, name));
         }
       }
@@ -41,11 +42,12 @@ export function locateTemplatePath(kind, customDir = process.env.TEMPLATES_DIR) 
   const officialDir = path.resolve('차량관리솔루션 개발양식');
   if (fs.existsSync(officialDir) && fs.statSync(officialDir).isDirectory()) {
     for (const name of fs.readdirSync(officialDir)) {
-      if (!name.toLowerCase().endsWith('.xlsx')) continue;
-      if (kind === 'corporate' && (name.includes('운행') || name.toLowerCase().includes('corporate'))) {
+      const nfc = name.normalize('NFC');
+      if (!nfc.toLowerCase().endsWith('.xlsx')) continue;
+      if (kind === 'corporate' && (nfc.includes('운행') || nfc.toLowerCase().includes('corporate'))) {
         candidates.push(path.join(officialDir, name));
       }
-      if (kind === 'personal' && (name.includes('경비') || name.includes('개인') || name.toLowerCase().includes('personal'))) {
+      if (kind === 'personal' && (nfc.includes('경비') || nfc.includes('개인') || nfc.toLowerCase().includes('personal'))) {
         candidates.push(path.join(officialDir, name));
       }
     }
@@ -243,12 +245,19 @@ async function restoreX14Validations(templatePath, outBuffer) {
     if (!extMatch) return outBuffer;
 
     const outZip = await JSZip.loadAsync(outBuffer);
-    const destSheetFile = outZip.file('xl/worksheets/sheet1.xml');
-    if (!destSheetFile) return outBuffer;
-    let destXml = await destSheetFile.async('string');
-    if (!destXml.includes('<extLst')) {
-      destXml = destXml.replace('</worksheet>', `${extMatch[0]}</worksheet>`);
-      outZip.file('xl/worksheets/sheet1.xml', destXml);
+    const sheetPaths = Object.keys(outZip.files)
+      .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/.test(p))
+      .sort();
+    let modified = false;
+    for (const p of sheetPaths) {
+      const xml = await outZip.file(p).async('string');
+      // Only attach x14 validations to expense data sheets (skip hidden '목록' list sheet)
+      if (!xml.includes('<extLst') && (xml.includes('$R$6') || xml.includes('SUM(J'))) {
+        outZip.file(p, xml.replace('</worksheet>', `${extMatch[0]}</worksheet>`));
+        modified = true;
+      }
+    }
+    if (modified) {
       return await outZip.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' });
     }
     return outBuffer;

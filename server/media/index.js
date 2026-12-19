@@ -212,6 +212,18 @@ export function createRouter({ db, ocr, uploadDir = process.env.UPLOAD_DIR || 'u
       stale: isStaleRetake,
       url: `/api/photos/${savedPhoto.id}`,
       ocr: ocrResult,
+      ...(kind === 'receipt'
+        ? {
+            receipt: {
+              liters: ocrResult.liters ?? null,
+              amount: ocrResult.amount ?? null,
+              card: ocrResult.card ?? null,
+              readable: Boolean(ocrResult.readable),
+              partial: Boolean((ocrResult.liters == null) !== (ocrResult.amount == null)),
+              reason: ocrResult.reason ?? null,
+            },
+          }
+        : {}),
     });
   }
 

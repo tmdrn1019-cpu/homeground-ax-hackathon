@@ -458,6 +458,9 @@ export function createRouter({ db, providers }) {
         const alternatives = findReservationAlternatives(db, vehicleId, startIso, stopIso, reservationId ?? -1);
         throw new AppError(409, 'SLOT_TAKEN', '선택한 시간대에 이미 다른 예약이 있습니다.', {
           alternatives,
+          conflict: alternatives.conflict,
+          alternativeSlot: alternatives.nearestSlot,
+          alternativeVehicles: alternatives.otherVehicles,
         });
       }
 

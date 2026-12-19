@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 
 const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
 const DEFAULT_OPENAI_MODEL = 'gpt-5.4-mini';
+const DEFAULT_LOCAL_LLM_MODEL = 'default';
 const OPENAI_RESPONSES_URL = 'https://api.openai.com/v1/responses';
 
 const ODOMETER_SYSTEM_PROMPT = `You are a high-precision automotive instrument cluster OCR system.
@@ -181,26 +182,32 @@ export function getOcrConfig(override = {}) {
   const requestedMode = (override.provider || process.env.OCR_PROVIDER || 'auto').toLowerCase();
   const hasExplicitKey = Object.hasOwn(override, 'apiKey');
 
-  const geminiKey = hasExplicitKey && requestedMode !== 'openai'
+  const geminiKey = hasExplicitKey && requestedMode === 'gemini'
     ? (override.apiKey ?? '')
     : (process.env.GEMINI_API_KEY ?? '');
   const openaiKey = hasExplicitKey && requestedMode === 'openai'
     ? (override.apiKey ?? '')
     : (override.openaiApiKey ?? process.env.OPENAI_API_KEY ?? '');
+  const localKey = hasExplicitKey && requestedMode === 'local'
+    ? (override.apiKey ?? '')
+    : (override.localApiKey ?? process.env.LOCAL_LLM_API_KEY ?? '');
+  const localBaseUrl = String(override.localBaseUrl ?? process.env.LOCAL_LLM_BASE_URL ?? '').replace(/\/+$/, '');
 
   const geminiModel = override.model || process.env.GEMINI_MODEL || DEFAULT_GEMINI_MODEL;
   const openaiModel = override.openaiModel || override.model || process.env.OPENAI_MODEL || DEFAULT_OPENAI_MODEL;
+  const localModel = override.localModel || override.model || process.env.LOCAL_LLM_MODEL || DEFAULT_LOCAL_LLM_MODEL;
 
   let provider = requestedMode;
   if (provider === 'auto') {
-    if (geminiKey) provider = 'gemini';
+    if (localBaseUrl && localKey) provider = 'local';
+    else if (geminiKey) provider = 'gemini';
     else if (openaiKey) provider = 'openai';
     else provider = 'manual';
   }
 
-  const model = provider === 'openai' ? openaiModel : geminiModel;
-  const apiKey = provider === 'openai' ? openaiKey : geminiKey;
-  return { apiKey, model, provider };
+  const model = provider === 'local' ? localModel : provider === 'openai' ? openaiModel : geminiModel;
+  const apiKey = provider === 'local' ? localKey : provider === 'openai' ? openaiKey : geminiKey;
+  return { apiKey, model, provider, localBaseUrl };
 }
 
 function extractOpenAiOutputText(payload) {
@@ -237,7 +244,7 @@ async function callOpenAiResponses({ fetchImpl, apiKey, model, systemPrompt, use
         {
           role: 'user',
           content: [
-            { type: 'input_image', image_url: dataUrl },
+            { type: 'input_image', image_url: dataUrl, detail: 'high' },
             { type: 'input_text', text: userPrompt },
           ],
         },
@@ -262,6 +269,43 @@ async function callOpenAiResponses({ fetchImpl, apiKey, model, systemPrompt, use
     return null;
   }
   return JSON.parse(text);
+}
+
+async function callLocalChatCompletions({ fetchImpl, baseUrl, apiKey, model, systemPrompt, userPrompt, buffer, mimeType }) {
+  const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
+  const url = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
+  const headers = { 'Content-Type': 'application/json' };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const res = await fetchImpl(url, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      model,
+      temperature: 0,
+      messages: [
+        { role: 'system', content: systemPrompt },
+        {
+          role: 'user',
+          content: [
+            { type: 'text', text: userPrompt },
+            { type: 'image_url', image_url: { url: dataUrl, detail: 'high' } },
+          ],
+        },
+      ],
+    }),
+  });
+
+  if (!res.ok) {
+    throw new Error(`LOCAL_LLM_HTTP_${res.status}`);
+  }
+  const payload = await res.json();
+  const content = payload?.choices?.[0]?.message?.content;
+  if (typeof content !== 'string' || !content.trim()) return null;
+  // Handle optional markdown ```json ... ``` fences from local models
+  const cleaned = content.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const jsonMatch = cleaned.match(/\{[\s\S]*\}/);
+  return JSON.parse(jsonMatch ? jsonMatch[0] : cleaned);
 }
 
 export function createOcrService(options = {}) {
@@ -291,7 +335,7 @@ export function createOcrService(options = {}) {
 
     const cfg = getOcrConfig(options);
 
-    if (cfg.provider === 'manual' || !cfg.apiKey) {
+    if (cfg.provider === 'manual' || (cfg.provider !== 'local' && !cfg.apiKey) || (cfg.provider === 'local' && !cfg.localBaseUrl)) {
       return {
         odometer: null,
         unit: 'km',
@@ -299,7 +343,7 @@ export function createOcrService(options = {}) {
         confidence: 0,
         evidence: null,
         reason: 'MANUAL_REQUIRED',
-        provider: cfg.provider === 'gemini' || cfg.provider === 'openai' ? 'manual-fallback' : cfg.provider,
+        provider: cfg.provider === 'gemini' || cfg.provider === 'openai' || cfg.provider === 'local' ? 'manual-fallback' : cfg.provider,
         model: cfg.model,
         latency_ms: Date.now() - started,
       };
@@ -324,6 +368,38 @@ export function createOcrService(options = {}) {
     }
 
     try {
+      if (cfg.provider === 'local') {
+        const parsed = await callLocalChatCompletions({
+          fetchImpl,
+          baseUrl: cfg.localBaseUrl,
+          apiKey: cfg.apiKey,
+          model: cfg.model,
+          systemPrompt: ODOMETER_SYSTEM_PROMPT,
+          userPrompt:
+            '이 자동차 계기판 사진에서 누적 주행거리(ODO)만 정확하게 읽어 {"odometer": 정수|null, "unit": "km", "readable": true|false, "confidence": 0~1, "evidence": "근거", "reason": null|"실패사유"} JSON으로만 반환하세요.',
+          buffer,
+          mimeType,
+        });
+        if (!parsed) {
+          return {
+            odometer: null,
+            unit: 'km',
+            readable: false,
+            confidence: 0,
+            evidence: null,
+            reason: 'INCOMPLETE_RESPONSE',
+            provider: 'local',
+            model: cfg.model,
+            latency_ms: Date.now() - started,
+          };
+        }
+        return sanitizeOdometerResult(parsed, {
+          provider: 'local',
+          model: cfg.model,
+          latency_ms: Date.now() - started,
+        });
+      }
+
       if (cfg.provider === 'openai') {
         const parsed = await callOpenAiResponses({
           fetchImpl,
@@ -417,7 +493,7 @@ export function createOcrService(options = {}) {
 
     const cfg = getOcrConfig(options);
 
-    if (cfg.provider === 'manual' || !cfg.apiKey || cfg.provider === 'mock') {
+    if (cfg.provider === 'manual' || cfg.provider === 'mock' || (cfg.provider !== 'local' && !cfg.apiKey) || (cfg.provider === 'local' && !cfg.localBaseUrl)) {
       return {
         liters: null,
         amount: null,
@@ -426,13 +502,46 @@ export function createOcrService(options = {}) {
         confidence: 0,
         evidence: null,
         reason: 'MANUAL_REQUIRED',
-        provider: cfg.provider === 'gemini' || cfg.provider === 'openai' ? 'manual-fallback' : cfg.provider,
+        provider: cfg.provider === 'gemini' || cfg.provider === 'openai' || cfg.provider === 'local' ? 'manual-fallback' : cfg.provider,
         model: cfg.model,
         latency_ms: Date.now() - started,
       };
     }
 
     try {
+      if (cfg.provider === 'local') {
+        const parsed = await callLocalChatCompletions({
+          fetchImpl,
+          baseUrl: cfg.localBaseUrl,
+          apiKey: cfg.apiKey,
+          model: cfg.model,
+          systemPrompt: RECEIPT_SYSTEM_PROMPT,
+          userPrompt:
+            '이 주유 영수증 사진에서 {"liters": 숫자|null, "amount": 정수|null, "card": "corporate"|"personal"|null, "readable": true|false, "confidence": 0~1, "evidence": "근거", "reason": null|"사유"} JSON으로만 반환하세요.',
+          buffer,
+          mimeType,
+        });
+        if (!parsed) {
+          return {
+            liters: null,
+            amount: null,
+            card: null,
+            readable: false,
+            confidence: 0,
+            evidence: null,
+            reason: 'INCOMPLETE_RESPONSE',
+            provider: 'local',
+            model: cfg.model,
+            latency_ms: Date.now() - started,
+          };
+        }
+        return sanitizeReceiptResult(parsed, {
+          provider: 'local',
+          model: cfg.model,
+          latency_ms: Date.now() - started,
+        });
+      }
+
       if (cfg.provider === 'openai') {
         const parsed = await callOpenAiResponses({
           fetchImpl,

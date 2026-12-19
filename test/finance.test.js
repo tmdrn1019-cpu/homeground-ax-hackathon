@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import ExcelJS from 'exceljs';
+import JSZip from 'jszip';
 import { makeTestPng, startTestServer } from './helpers.js';
 
 async function completeTrip(srv, { user, vehicle, start, stop, odo1, odo2, fuel = null, seedBase = 1 }) {
@@ -98,11 +99,16 @@ test('Personal vehicle settlement calculation, rate snapshot immutability, and E
     assert.equal(sh.getCell('R10').value, '=1+1'); // plain string, not formula object
     assert.equal(typeof sh.getCell('R10').value, 'string');
 
-    // Hidden dropdown list sheet preserved
+    // Hidden dropdown list sheet & data validations preserved (supports both standard and x14 extLst validations)
     const listSheet = wb.getWorksheet('목록');
     assert.ok(listSheet);
     assert.equal(listSheet.state, 'hidden');
-    assert.ok(sh.getCell('C10').dataValidation?.formulae?.[0]?.includes('목록'));
+    const outZip = await JSZip.loadAsync(xlsxRes.data);
+    const sheetFiles = Object.keys(outZip.files).filter((f) => /^xl\/worksheets\/sheet\d+\.xml$/.test(f));
+    const allXml = (await Promise.all(sheetFiles.map((f) => outZip.file(f).async('string')))).join('\n');
+    const hasInlineValidation = Boolean(sh.getCell('C10').dataValidation?.formulae?.[0]?.includes('목록'));
+    const hasX14Validation = allXml.includes('dataValidation') && allXml.includes('목록');
+    assert.ok(hasInlineValidation || hasX14Validation, 'Expected dropdown validation referencing 목록 sheet');
   } finally {
     await srv.stop();
   }
