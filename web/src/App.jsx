@@ -1,4 +1,5 @@
 import { Link, Navigate, Route, Routes } from 'react-router-dom';
+import MobileRoutes from './pages/mobile/MobileRoutes.jsx';
 
 function Placeholder({ title }) {
   return (
@@ -22,17 +23,6 @@ function RoleHome() {
           </Link>
         </div>
       </section>
-    </main>
-  );
-}
-
-function MobileRoutes() {
-  return (
-    <main className="m page-shell">
-      <Routes>
-        <Route index element={<Placeholder title="모바일 운행" />} />
-        {/* T2/T3: web/src/pages/mobile/ 화면을 여기에 추가 */}
-      </Routes>
     </main>
   );
 }
