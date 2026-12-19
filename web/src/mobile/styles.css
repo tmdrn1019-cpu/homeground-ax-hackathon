@@ -1164,8 +1164,6 @@ button.m-timeline-row {
   outline: 2px solid var(--m-brand);
   outline-offset: 2px;
 }
-
-
 /* Return vehicle issue report (S17) */
 .m-issue-chips {
   display: flex;
