@@ -1,3 +1,4 @@
+import { createRoutePreview } from './routePreview.js';
 import 'dotenv/config';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -92,6 +93,7 @@ export async function createApp(options = {}) {
   // Mount /api with actor middleware and domain/media/finance routers
   const apiRouter = express.Router();
   apiRouter.use(createActorMiddleware(db));
+  apiRouter.use(createRoutePreview());
   apiRouter.use(createDomainRouter({ db, providers }));
   apiRouter.use(createMediaRouter({ db, ocr, uploadDir }));
   apiRouter.use(createFinanceRouter({ db, templatesDir: options.templatesDir }));

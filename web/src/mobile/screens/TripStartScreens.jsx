@@ -1,3 +1,4 @@
+import RoutePreview from '../components/RoutePreview.jsx';
 import React, { useRef } from 'react';
 import {
   CalendarIcon,
@@ -72,7 +73,7 @@ export function ScreenS10({ c }) {
             icon={<PinIcon size={16} />}
             label="출발지"
             value={c.tripDraft.origin}
-            onChange={(val) => c.setTripDraft((prev) => ({ ...prev, origin: val }))}
+            onChange={(val) => c.setTripDraft((prev) => ({ ...prev, origin: val, routeStart: null }))}
             placeholder="출발지 입력"
           />
           <InputField
@@ -80,7 +81,7 @@ export function ScreenS10({ c }) {
             icon={<PinIcon size={16} />}
             label="목적지"
             value={c.tripDraft.destination}
-            onChange={(val) => c.setTripDraft((prev) => ({ ...prev, destination: val }))}
+            onChange={(val) => c.setTripDraft((prev) => ({ ...prev, destination: val, routeEnd: null }))}
             placeholder="목적지 입력"
           />
           <InputField
@@ -93,6 +94,7 @@ export function ScreenS10({ c }) {
             onClick={() => c.openProjectPicker('S10', c.tripDraft.projectId)}
           />
         </GlassPanel>
+        <RoutePreview c={c} />
       </>
     ),
     cta: {
