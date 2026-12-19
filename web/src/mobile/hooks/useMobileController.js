@@ -141,10 +141,10 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
   const initialDeepLink = useMemo(() => readInitialScreenFromLocation(), []);
   const savedSession = useMemo(() => loadSession(), []);
 
-  // 새 탭은 사내 SSO 로그인(S01)부터, 이 탭에서 이미 로그인했으면 홈(S02)으로. S01에서 로그인 없이 직원 선택도 가능.
+  // /m 으로 들어오면(QR 포함) 항상 사내 SSO 로그인(S01)부터. 로그인 후 새로 고침은 주소의 #S02로 홈 유지.
   const [screen, setScreenRaw] = useState(() => {
     if (initialDeepLink) return initialDeepLink;
-    return savedSession?.actorId ? 'S02' : 'S01';
+    return 'S01';
   });
   const [returnScreen, setReturnScreen] = useState('S02');
   const [nowIso, setNowIso] = useState(() => nowKstIso());
