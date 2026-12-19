@@ -166,3 +166,12 @@ test('모바일 예약 달력 30일 범위 날짜 계산 및 ERP 법인차종 �
   assert.equal(resolveVehicleSpec({ id: 5, model: '기아 쏘렌토' }).efficiency, 12.8);
   assert.equal(resolveVehicleSpec({ id: 6, model: '현대 포터2' }).fuelType, 'diesel');
 });
+
+test('SSO demo: findSsoUser matches employee code case-insensitively and rejects unknown/empty', async () => {
+  const { findSsoUser } = await import('../web/src/desktop/screens/entryDirectory.mjs');
+  const users = [{ id: 3, employee_code: 'EMP-003', role: 'admin' }, { id: 9, employee_code: 'EMP-009', active: 0 }];
+  assert.equal(findSsoUser(users, ' emp-003 ')?.id, 3);
+  assert.equal(findSsoUser(users, 'EMP-404'), null);
+  assert.equal(findSsoUser(users, ''), null);
+  assert.equal(findSsoUser(users, 'EMP-009'), null);
+});

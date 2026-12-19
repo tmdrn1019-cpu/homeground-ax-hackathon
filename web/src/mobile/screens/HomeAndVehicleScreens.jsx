@@ -24,6 +24,7 @@ import {
   WarningBanner,
 } from '../components/Layout.jsx';
 import { VehicleCard } from '../components/Visuals.jsx';
+import { findSsoUser } from '../../desktop/screens/entryDirectory.mjs';
 import {
   findSlotConflict,
   formatDateDot,
@@ -37,7 +38,41 @@ import {
 } from '../utils/format.js';
 
 // S01 직원 선택
+// S01 사내 SSO 로그인(데모). 로그인 없이 직원 목록에서 고르는 길도 남긴다.
 export function ScreenS01({ c }) {
+  // ScreenRenderer가 화면별 key로 렌더하므로 여기서 훅을 써도 호출 순서가 고정된다.
+  const [showList, setShowList] = React.useState(false);
+  const [code, setCode] = React.useState('');
+  const [password, setPassword] = React.useState('');
+  const [error, setError] = React.useState('');
+
+  if (!showList) {
+    const login = () => {
+      if (!code.trim()) return setError('사번을 입력하세요.');
+      if (!password) return setError('비밀번호를 입력하세요.');
+      const user = findSsoUser(c.users, code);
+      if (!user) return setError('등록되지 않은 사번입니다.');
+      setError('');
+      c.confirmActor(user);
+    };
+    return {
+      content: (
+        <>
+          <PageTitle icon={<UserIcon size={24} />} title="사내 SSO 로그인" />
+          <GlassPanel>
+            <InputField id="s01-sso-code" icon={<UserIcon size={17} />} label="사번" value={code} onChange={setCode} placeholder="예: EMP-001" />
+            <InputField id="s01-sso-password" icon={<DocIcon size={17} />} label="비밀번호" type="password" value={password} onChange={setPassword} />
+            {error && <WarningBanner>{error}</WarningBanner>}
+            <button type="button" className="m-link-btn" onClick={() => setShowList(true)}>
+              로그인 없이 직원 선택으로 들어가기 (데모)
+            </button>
+          </GlassPanel>
+        </>
+      ),
+      cta: { label: '로그인', onClick: login },
+    };
+  }
+
   const nameCounts = c.users.reduce((acc, u) => {
     acc[u.name] = (acc[u.name] || 0) + 1;
     return acc;
@@ -89,7 +124,7 @@ export function ScreenS01({ c }) {
     ),
     cta: {
       label: '이 직원으로 계속',
-      onClick: c.confirmActor,
+      onClick: () => c.confirmActor(),
       disabled: c.users.length === 0,
     },
   };
