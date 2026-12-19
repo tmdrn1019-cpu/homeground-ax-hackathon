@@ -1,7 +1,9 @@
 import { GoogleGenAI, Type } from '@google/genai';
 
 const DEFAULT_MODEL = 'gemini-4-hydrogen';
+const DEFAULT_LOCAL_MODEL = 'qwen3.5:27b';
 const TIMEOUT_MS = 10_000;
+const LOCAL_TIMEOUT_MS = 60_000;
 const MAX_ODOMETER_KM = 2_000_000;
 
 export const ODOMETER_PROMPT = [
@@ -35,6 +37,16 @@ export const ODOMETER_RESPONSE_SCHEMA = {
   },
   required: ['odometer_km', 'confidence'],
   propertyOrdering: ['odometer_km', 'confidence'],
+};
+
+const LOCAL_RESPONSE_SCHEMA = {
+  type: 'object',
+  properties: {
+    odometer_km: { type: ['integer', 'null'] },
+    confidence: { type: 'number' },
+  },
+  required: ['odometer_km', 'confidence'],
+  additionalProperties: false,
 };
 
 let cachedClient = null;
@@ -87,19 +99,11 @@ export function parseOdometerResponse(text) {
   };
 }
 
-// 성공: { km: number, confidence: number } / 실패·키 없음: null
-export async function readOdometer(buffer, mimeType) {
-  lastOcrError = null;
-
+async function readWithGemini(buffer, safeMimeType) {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey) return null;
-  if (!buffer || !(buffer instanceof Uint8Array) || buffer.length === 0) return null;
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-  const safeMimeType = typeof mimeType === 'string' && mimeType.startsWith('image/')
-    ? mimeType
-    : 'image/jpeg';
-
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
@@ -134,4 +138,117 @@ export async function readOdometer(buffer, mimeType) {
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function readWithLocal(buffer, safeMimeType) {
+  const baseUrl = process.env.LLM_BASE_URL?.trim();
+  const apiKey = process.env.LLM_KEY?.trim();
+  if (!baseUrl || !apiKey) {
+    lastOcrError = 'Missing LLM_BASE_URL or LLM_KEY';
+    return null;
+  }
+
+  const model = process.env.LLM_MODEL?.trim() || DEFAULT_LOCAL_MODEL;
+  const endpoint = `${baseUrl.replace(/\/+$/, '')}/chat/completions`;
+  const base64Data = Buffer.from(buffer).toString('base64');
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LOCAL_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model,
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: ODOMETER_PROMPT },
+              {
+                type: 'image_url',
+                image_url: { url: `data:${safeMimeType};base64,${base64Data}` },
+              },
+            ],
+          },
+        ],
+        temperature: 0,
+        reasoning_effort: 'none',
+        response_format: {
+          type: 'json_schema',
+          json_schema: {
+            name: 'odometer',
+            strict: true,
+            schema: LOCAL_RESPONSE_SCHEMA,
+          },
+        },
+      }),
+      signal: controller.signal,
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text().catch(() => '');
+      const reason = errBody.trim().slice(0, 120) || response.statusText || 'Request failed';
+      lastOcrError = sanitizeErrorMessage(`HTTP ${response.status}: ${reason}`, apiKey);
+      return null;
+    }
+
+    let payload;
+    try {
+      payload = await response.json();
+    } catch (err) {
+      lastOcrError = sanitizeErrorMessage(`Invalid JSON response: ${err?.message || 'parse error'}`, apiKey);
+      return null;
+    }
+
+    const content = payload?.choices?.[0]?.message?.content;
+    if (typeof content !== 'string') {
+      lastOcrError = 'Missing message content in local LLM response';
+      return null;
+    }
+
+    const parsed = parseOdometerResponse(content);
+    if (!parsed) {
+      try {
+        const obj = JSON.parse(content);
+        if (!obj || typeof obj !== 'object' || obj.odometer_km !== null) {
+          lastOcrError = 'Invalid odometer format in local LLM response';
+        }
+      } catch {
+        lastOcrError = sanitizeErrorMessage('Invalid JSON content in local LLM response', apiKey);
+      }
+    }
+    return parsed;
+  } catch (err) {
+    lastOcrError = sanitizeErrorMessage(err, apiKey);
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// 성공: { km: number, confidence: number } / 실패·키 없음: null
+export async function readOdometer(buffer, mimeType) {
+  lastOcrError = null;
+
+  const provider = process.env.AI_PROVIDER?.trim() || 'gemini';
+  if (provider !== 'gemini' && provider !== 'local') {
+    lastOcrError = `Unsupported AI_PROVIDER: ${provider}`;
+    return null;
+  }
+
+  if (!buffer || !(buffer instanceof Uint8Array) || buffer.length === 0) return null;
+
+  const safeMimeType = typeof mimeType === 'string' && mimeType.startsWith('image/')
+    ? mimeType
+    : 'image/jpeg';
+
+  if (provider === 'local') {
+    return readWithLocal(buffer, safeMimeType);
+  }
+  return readWithGemini(buffer, safeMimeType);
 }
