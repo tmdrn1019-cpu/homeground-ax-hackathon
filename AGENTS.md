@@ -35,6 +35,14 @@ Copy this file into the root of each new project. Fill in the Project section.
    - O-03 Vehicle operations (web admin): per vehicle, total distance, trip count, users, usage periods, fuel amount, fuel cost, and corporate vs personal card split.
 5. Final demo uses unseen photos: arrival photos for the known dashboards, and a departure+arrival pair from a dashboard type never shown. Recognition must work with no code change and no user-marked digit position. Accuracy is judged on the first AI value before any user correction.
 
+## Internal LLM (bonus points)
+
+- From 15:00 the organizers hand out a key for the company LLM. Swapping the service's AI to it and showing the result in the final demo earns bonus points. Keep developing on Gemini until then; the server handles one request at a time, so do not use it for development or batch evaluation.
+- Details in `사내_LLM_API_학생_안내.md` (provided, not committed): OpenAI-compatible `http://192.168.51.238/llm/v1/chat/completions`, model `qwen3.5:27b` only, text + image input, ~32k tokens, `reasoning_effort: "none"` (thinking on is ~10x slower), `response_format: {type: "json_schema", ...}` supported. Reachable only on the venue Wi-Fi `enscape24`, plain HTTP.
+- Code: `server/ocr.js` picks the provider from `AI_PROVIDER` (`gemini` default | `local`). Local uses built-in `fetch` (no new dependency) with `LLM_BASE_URL`, `LLM_KEY`, `LLM_MODEL=qwen3.5:27b`, a 60 s timeout, no automatic retry loop. Same prompt, same `{ km, confidence } | null` contract. Resize photos to a 1600 px long edge in the browser before upload (helps both providers).
+- Consequence for hosting: a cloud host cannot reach this server. For the demo, run the app on a laptop connected to `enscape24` and expose it with a tunnel for the public URL.
+- Never commit or print `LLM_KEY`. Do not send personal data to it (unencrypted HTTP).
+
 ## Participant guide requirements (must have)
 
 - Camera capture and existing-file upload both supported. Departure/arrival date-time auto-recorded but editable.
@@ -100,7 +108,7 @@ Rule: the system fills, computes, checks, and links; people only confirm or fix 
 - Status badges: pill shape, with success / info / warning / danger colors.
 - Font: `Pretendard`, fallback `Noto Sans KR`.
 - Do not use: gradient backgrounds, opaque white cards, pill-shaped buttons, underline tabs or menus, emoji icons, dark mode.
-- Exact color, type size, and spacing values are in the provided design guide file.
+- Exact color, type size, and spacing values are in `enscape_design_guide.md` (provided, not committed). It wins over the tokens above.
 
 ## Role split
 
