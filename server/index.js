@@ -11,6 +11,7 @@ import { createRouter as createFinanceRouter } from './finance/index.js';
 import { createRouter as createMediaRouter } from './media/index.js';
 import { createActorMiddleware } from './middleware/auth.js';
 import { createOcrService } from './ocr.js';
+import { createFuelPriceService } from './services/fuelPrices.js';
 import { createProviders } from './services/providers.js';
 import { errorHandler } from './utils/errors.js';
 import { nowKst } from './utils/time.js';
@@ -40,6 +41,7 @@ export async function createApp(options = {}) {
 
   const providers = options.providers || createProviders(db, { erpOptions: options.erpOptions });
   const ocr = options.ocr || createOcrService(options.ocrOptions || {});
+  const fuelPrices = options.fuelPrices || createFuelPriceService(options.fuelPriceOptions || {});
 
   if (providers.erp?.enabled && options.syncErpOnStart !== false) {
     await providers.syncFromErp();
@@ -77,6 +79,7 @@ export async function createApp(options = {}) {
       projects: providers.projects.name,
       expenseCategories: providers.expenseCategories?.name || 'local-default',
       erp: providers.getSyncState ? providers.getSyncState() : { enabled: false },
+      fuelPrices: fuelPrices.getStatus(),
     },
     templates: {
       corporate: Boolean(locateTemplatePath('corporate', options.templatesDir)),
@@ -94,7 +97,7 @@ export async function createApp(options = {}) {
   apiRouter.use(createActorMiddleware(db));
   apiRouter.use(createDomainRouter({ db, providers }));
   apiRouter.use(createMediaRouter({ db, ocr, uploadDir }));
-  apiRouter.use(createFinanceRouter({ db, templatesDir: options.templatesDir }));
+  apiRouter.use(createFinanceRouter({ db, templatesDir: options.templatesDir, fuelPrices }));
 
   apiRouter.use((_req, res) => {
     res.status(404).json({

@@ -4,6 +4,7 @@ import { Button, Field, Icon, Input, KV, Notice, Panel, Select, useDesktop } fro
 import { errorText } from '../../lib/model.mjs';
 import { fmtFullDate, fmtTime } from '../../lib/format.mjs';
 import ProjectPicker from './ProjectPicker.jsx';
+import EcoRecommendCard from './EcoRecommendCard.jsx';
 import {
   TIME_OPTIONS,
   computeConflictInfo,
@@ -448,6 +449,18 @@ export default function ReservationForm({
           </div>
         </Panel>
       </div>
+
+      {!isAdmin && (
+        <EcoRecommendCard
+          startIso={validation.startIso}
+          stopIso={validation.stopIso}
+          destination={form.destination}
+          selectedVehicleId={form.vehicle}
+          corporateList={corporateList}
+          reservations={reservations}
+          onSelectVehicle={(vehicleId) => updateField({ vehicle: vehicleId })}
+        />
+      )}
 
       {(activeConflict || serverError) && (
         <Panel>

@@ -6,6 +6,7 @@ import { getTripDetail, getTripOrThrow, parseDetails } from '../repositories/tri
 import { AppError, assertCond } from '../utils/errors.js';
 import { nowKst, parseDateOrThrow, parseMonthOrThrow } from '../utils/time.js';
 import { generateCorporateWorkbook, generatePersonalWorkbook } from './excel.js';
+import { createFuelPriceService } from '../services/fuelPrices.js';
 
 function parsePositiveInt(value, fieldName) {
   const n = Number(value);
@@ -30,8 +31,41 @@ function requireText(value, fieldName) {
   return value.trim();
 }
 
-export function createRouter({ db, templatesDir = process.env.TEMPLATES_DIR } = {}) {
+export function createRouter({ db, templatesDir = process.env.TEMPLATES_DIR, fuelPrices } = {}) {
   const router = express.Router();
+  const fuelPriceSvc = fuelPrices || createFuelPriceService();
+
+  // ---------------- Real-time Fuel Prices (Opinet Open API) ----------------
+  router.get('/fuel-prices', async (req, res, next) => {
+    try {
+      const sido = typeof req.query.sido === 'string' ? req.query.sido.trim() : '00';
+      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const data = await fuelPriceSvc.getFuelPrices({ sido, refresh });
+      res.json(data);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/fuel-prices/opinet-key', async (req, res, next) => {
+    try {
+      requireAdmin(req.actor);
+      const apiKey = typeof req.body?.apiKey === 'string' ? req.body.apiKey.trim() : '';
+      try {
+        const data = await fuelPriceSvc.configureRuntimeApiKey(apiKey);
+        res.json(data);
+      } catch (err) {
+        throw new AppError(
+          422,
+          'INVALID_OPINET_KEY',
+          '오피넷 인증키 확인에 실패했습니다. 오피넷(opinet.co.kr)에서 발급받은 일반 API 인증키를 확인해 주세요.',
+          { reason: err?.message || 'OPINET_VERIFY_FAILED' }
+        );
+      }
+    } catch (err) {
+      next(err);
+    }
+  });
 
   // ---------------- Corporate Vehicle Fuel Entry (M-02, O-01) ----------------
   router.put('/trips/:id/fuel', (req, res) => {
