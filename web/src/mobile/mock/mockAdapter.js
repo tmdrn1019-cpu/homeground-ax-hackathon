@@ -306,6 +306,10 @@ export function createMockApi(options = {}) {
       if (!start || !stop || Date.parse(start) >= Date.parse(stop) || !destination || !project) {
         throw makeError(422, 'INVALID_INPUT');
       }
+      const driver = payload?.driver ?? state.reservations.find(r => r.id === editId)?.driver ?? u.id;
+      if (findSlotConflict(state.reservations, { driver, start, stop, excludeId: editId })) {
+        throw makeError(409, 'DRIVER_BUSY');
+      }
       const conflict = findSlotConflict(state.reservations, { vehicle, start, stop, excludeId: editId });
       if (conflict) {
         const conflictUser = state.users.find((usr) => usr.id === conflict.driver);

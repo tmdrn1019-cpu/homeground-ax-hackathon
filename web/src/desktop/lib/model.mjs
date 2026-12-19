@@ -14,6 +14,7 @@ export const FLAG_LABEL = {
 };
 
 export const ERROR_TEXT = {
+  DRIVER_BUSY: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.',
   SLOT_TAKEN: '같은 시간에 이미 예약이 있습니다.',
   STALE: '다른 관리자가 먼저 수정했습니다. 최신 내용을 다시 불러왔습니다.',
   DUPLICATE_TRIP: '같은 시간대에 겹치는 운행이 있습니다.',

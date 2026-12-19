@@ -49,6 +49,27 @@ export function ScreenS05({ c }) {
   const reqStart = toKstIso(date, startTime);
   const reqStop = toKstIso(date, stopTime);
 
+  function selectVehicle(v) {
+    const conflict = findSlotConflict(c.reservations, { vehicle: v.id, start: reqStart, stop: reqStop });
+    c.setReserveForm((prev) => ({ ...prev, vehicleId: v.id }));
+    if (findSlotConflict(c.reservations, { driver: c.actor?.id, start: reqStart, stop: reqStop })) {
+      c.setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
+    } else if (conflict) {
+      const driverName = c.userById(conflict.driver)?.name || '다른 직원';
+      c.setReserveConflict({
+        message: `${formatTimeHHMM(conflict.start)}부터 ${driverName} 님의 예약과 겹칩니다.`,
+        alternativeSlot: null,
+        alternativeVehicles: c.corporateVehicles.filter(
+          (other) =>
+            other.id !== v.id &&
+            !findSlotConflict(c.reservations, { vehicle: other.id, start: reqStart, stop: reqStop }),
+        ),
+      });
+    } else {
+      c.setReserveConflict(null);
+    }
+  }
+
   const windowStartHour = Math.min(9, Number(startTime.slice(0, 2)) || 9);
   const windowEndHour = Math.max(12, Number(stopTime.slice(0, 2)) || 12);
   const spanHours = Math.max(3, windowEndHour - windowStartHour);
@@ -135,9 +156,11 @@ export function ScreenS05({ c }) {
                 .filter(Boolean);
 
               return (
-                <div key={v.id} className="m-timeline-row">
+                <button type="button" key={v.id} className="m-timeline-row"
+                  aria-pressed={Number(vehicleId) === Number(v.id)}
+                  onClick={() => selectVehicle(v)}>
                   <span className="m-timeline-plate">{v.plate}</span>
-                  <div className="m-timeline-track">
+                  <span className="m-timeline-track">
                     {visibleBlocks.length === 0 && <span className="m-timeline-free-label">이용 가능</span>}
                     {visibleBlocks.map((b) => (
                       <span
@@ -149,8 +172,8 @@ export function ScreenS05({ c }) {
                         {b.driverName}
                       </span>
                     ))}
-                  </div>
-                </div>
+                  </span>
+                </button>
               );
             })}
           </div>
@@ -207,23 +230,7 @@ export function ScreenS05({ c }) {
                   selected={isSelected && !conflict}
                   muted={!isSelected}
                   badge={conflict ? '예약 중' : isSelected ? '선택됨' : '예약 가능'}
-                  onClick={() => {
-                    c.setReserveForm((prev) => ({ ...prev, vehicleId: v.id }));
-                    if (conflict) {
-                      const driverName = c.userById(conflict.driver)?.name || '다른 직원';
-                      c.setReserveConflict({
-                        message: `${formatTimeHHMM(conflict.start)}부터 ${driverName} 님의 예약과 겹칩니다.`,
-                        alternativeSlot: null,
-                        alternativeVehicles: c.corporateVehicles.filter(
-                          (other) =>
-                            other.id !== v.id &&
-                            !findSlotConflict(c.reservations, { vehicle: other.id, start: reqStart, stop: reqStop }),
-                        ),
-                      });
-                    } else {
-                      c.setReserveConflict(null);
-                    }
-                  }}
+                  onClick={() => selectVehicle(v)}
                 />
               );
             }
@@ -234,10 +241,7 @@ export function ScreenS05({ c }) {
                 label={`${v.shortModel || v.model} · ${v.plate}`}
                 pill={conflict ? '예약 중' : isSelected ? '선택됨' : '예약 가능'}
                 pillTone={conflict ? 'warn' : 'info'}
-                onClick={() => {
-                  c.setReserveForm((prev) => ({ ...prev, vehicleId: v.id }));
-                  c.setReserveConflict(null);
-                }}
+                onClick={() => selectVehicle(v)}
               />
             );
           })}
@@ -245,7 +249,7 @@ export function ScreenS05({ c }) {
       </>
     ),
     cta: {
-      label: '선택한 차량으로 계속',
+      label: c.vehicleById(vehicleId) ? c.vehicleById(vehicleId).plate + ' 차량으로 계속' : '선택한 차량으로 계속',
       onClick: c.continueToReserveConfirm,
     },
   };

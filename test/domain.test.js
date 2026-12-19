@@ -237,6 +237,14 @@ test('Reservation concurrency, rollback on failed PUT, boundary slots, cancel & 
     const winnerUser = sorted[0].data.driver;
     const otherUser = winnerUser === 1 ? 2 : 1;
 
+    for (const vehicle of [slot.vehicle, sorted[1].data.alternatives.otherVehicles[0].id]) {
+      const duplicate = await srv.req('/reservations', {
+        method: 'POST', user: winnerUser, body: { ...slot, vehicle, start: '2026-12-19T10:00:00+09:00' },
+      });
+      assert.equal(duplicate.status, 409);
+      assert.equal(duplicate.data.code, 'DRIVER_BUSY');
+    }
+
     // Adjacent boundary slot [12:00, 14:00) is allowed
     const adj = await srv.req('/reservations', {
       method: 'POST',

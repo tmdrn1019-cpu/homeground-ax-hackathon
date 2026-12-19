@@ -139,6 +139,7 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
         need(v && v.active && v.owner == null, 'NOT_FOUND', 404);
         const a = kst(body.start); const z = kst(body.stop);
         need(a < z, 'TIME');
+        need(!db.reservations.some(r => !r.cancelled && r.driver === driver && r.start < z && r.stop > a && r.id !== (editing ? Number(id) : -1)), 'DRIVER_BUSY', 409);
         const clash = db.reservations.some((r) => !r.cancelled && r.vehicle === body.vehicle && r.start < z && r.stop > a && r.id !== (editing ? Number(id) : -1));
         need(!clash, 'SLOT_TAKEN', 409);
         const row = { vehicle: body.vehicle, driver, start: a, stop: z, project: body.project, destination: body.destination.trim() };

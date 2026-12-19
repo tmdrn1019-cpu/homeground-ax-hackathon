@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { fromDateTimeLocalValue, toDateTimeLocalValue } from '../utils/format.js';
 import RouteMap from './RouteMap.jsx';
 import './routePreview.css';
 
@@ -114,10 +115,10 @@ function computeRecommendedReturn(startAtIso, roundTripMin, stayMinutes) {
   };
 }
 
-function Journey({ api, start, end, startAt, onApplyReturnTime }) {
+function Journey({ api, start, end, startAt, appliedIso, onApplyReturnTime }) {
   const cardRef = useRef(null);
   const [stayMinutes, setStayMinutes] = useState(60);
-  const [appliedIso, setAppliedIso] = useState(null);
+  const [customTime, setCustomTime] = useState(null);
 
   const { data, error, reload } = useLookup(api, '/route-preview', {
     start: { x: start.x, y: start.y },
@@ -147,7 +148,14 @@ function Journey({ api, start, end, startAt, onApplyReturnTime }) {
   if (error) return <button type="button" onClick={reload}>경로 조회 실패 · 다시 시도</button>;
   if (!data) return <small>왕복 경로 계산 중…</small>;
 
-  const isApplied = recommended && appliedIso === recommended.iso;
+  const manual = customTime !== null;
+  const selectedIso = manual ? fromDateTimeLocalValue(customTime) : recommended?.iso;
+  const valid = Date.parse(selectedIso) > Date.parse(startAt);
+  const isApplied = valid && selectedIso === appliedIso;
+  const localTime = selectedIso?.slice(0, 16) || '';
+  const displayTime = localTime.slice(0, 10) === toDateTimeLocalValue(startAt).slice(0, 10)
+    ? localTime.slice(11)
+    : localTime.slice(5).replace('T', ' ');
 
   return (
     <div ref={cardRef} className="route-result">
@@ -169,36 +177,62 @@ function Journey({ api, start, end, startAt, onApplyReturnTime }) {
       {recommended && (
         <div className="route-return-box">
           <div className="route-return-head">
-            <span className="route-return-title">예상 차량 반납시간 추천</span>
+            <span className="route-return-title">{manual ? '차량 반납 예정시각' : '예상 차량 반납시간 추천'}</span>
             <strong className="route-return-time">
-              {recommended.sameDay ? recommended.timeStr : `${recommended.dateStr.slice(5)} ${recommended.timeStr}`}
+              {displayTime || '—'}
             </strong>
           </div>
-          <div className="route-stay-chips" role="group" aria-label="업무 체류시간 선택">
+          <div className="route-stay-chips" role="group" aria-label="반납시간 선택">
             {STAY_PRESETS.map((preset) => (
               <button
                 key={preset.minutes}
                 type="button"
-                className={`route-stay-chip ${stayMinutes === preset.minutes ? 'is-active' : ''}`}
-                onClick={() => setStayMinutes(preset.minutes)}
+                className={`route-stay-chip ${!manual && stayMinutes === preset.minutes ? 'is-active' : ''}`}
+                aria-pressed={!manual && stayMinutes === preset.minutes}
+                onClick={() => {
+                  setCustomTime(null);
+                  setStayMinutes(preset.minutes);
+                }}
               >
                 {preset.label}
               </button>
             ))}
+            <button
+              type="button"
+              className={`route-stay-chip ${manual ? 'is-active' : ''}`}
+              aria-pressed={manual}
+              onClick={() => setCustomTime(prev => prev ?? recommended.iso.slice(0, 16))}
+            >
+              직접 입력
+            </button>
           </div>
-          <small>
-            왕복 {formatDurationKo(total)} + 업무 {stayMinutes > 0 ? formatDurationKo(stayMinutes) : '없음'} 기준 (15분 단위 올림)
-          </small>
+          {manual ? (
+            <label className="route-return-field">
+              반납 예정 날짜와 시간
+              <input
+                type="datetime-local"
+                value={customTime}
+                min={toDateTimeLocalValue(startAt)}
+                onChange={event => setCustomTime(event.target.value)}
+                aria-invalid={!valid}
+              />
+              {!valid && <small role="alert">출발 일시 이후의 날짜와 시간을 입력해 주세요.</small>}
+            </label>
+          ) : (
+            <small>
+              왕복 {formatDurationKo(total)} + 업무 {stayMinutes > 0 ? formatDurationKo(stayMinutes) : '없음'} 기준 (15분 단위 올림)
+            </small>
+          )}
           {onApplyReturnTime && (
             <button
               type="button"
               className={`route-apply-btn ${isApplied ? 'is-applied' : ''}`}
-              onClick={() => {
-                onApplyReturnTime(recommended.iso, recommended.timeStr);
-                setAppliedIso(recommended.iso);
-              }}
+              disabled={!valid || isApplied}
+              onClick={() => onApplyReturnTime(selectedIso, displayTime)}
             >
-              {isApplied ? `반납 예정시각 ${recommended.timeStr} 반영됨` : `예상 반납시각(${recommended.timeStr}) 반영`}
+              {!valid ? '반납시각을 확인해 주세요' : isApplied
+                ? `반납 예정시각 ${displayTime} 반영됨`
+                : `예상 반납시각(${displayTime}) 반영`}
             </button>
           )}
         </div>
@@ -271,8 +305,9 @@ export default function RoutePreview({ c }) {
           start={start}
           end={end}
           startAt={draft.startAt}
+          appliedIso={draft.appliedReturnAt === draft.stopAt ? draft.stopAt : null}
           onApplyReturnTime={(iso, hhmm) => {
-            c.setTripDraft((prev) => ({ ...prev, stopAt: iso }));
+            c.setTripDraft((prev) => ({ ...prev, stopAt: iso, appliedReturnAt: iso }));
             c.showToast?.(`예상 반납시각을 ${hhmm}로 반영했습니다.`);
           }}
         />

@@ -442,6 +442,12 @@ export function createRouter({ db, providers }) {
       const project = db.prepare('SELECT id FROM projects WHERE id = ? AND active = 1').get(projectId);
       assertCond(project, 404, 'PROJECT_NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
 
+      const driverOverlap = db.prepare(
+        `SELECT id FROM reservations WHERE cancelled = 0 AND driver = ?
+         AND start < ? AND stop > ? AND id != ? LIMIT 1`
+      ).get(driverId, stopIso, startIso, reservationId ?? -1);
+      assertCond(!driverOverlap, 409, 'DRIVER_BUSY', '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.');
+
       const overlap = db
         .prepare(
           `SELECT id FROM reservations

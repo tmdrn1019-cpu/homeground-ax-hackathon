@@ -587,6 +587,11 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       showToast('종료 시간은 시작 시간보다 뒤여야 합니다.');
       return;
     }
+    if (findSlotConflict(reservations, { driver: actor?.id, start, stop })) {
+      setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
+      showToast('이미 예약한 시간입니다.');
+      return;
+    }
     const conflict = findSlotConflict(reservations, {
       vehicle: reserveForm.vehicleId,
       start,
@@ -612,7 +617,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     }
     setReserveConflict(null);
     go('S06');
-  }, [corporateVehicles, go, reservations, reserveForm, showToast, userById]);
+  }, [actor?.id, corporateVehicles, go, reservations, reserveForm, showToast, userById]);
 
   // S06: Confirm Reservation (POST /reservations)
   const submitReservation = useCallback(async () => {
@@ -650,7 +655,11 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       showToast('예약이 확정되었습니다.');
       go('S07');
     } catch (err) {
-      if (err?.status === 409) {
+      if (err?.code === 'DRIVER_BUSY') {
+        setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
+        go('S05');
+        showToast('이미 예약한 시간입니다.');
+      } else if (err?.status === 409) {
         const conflictName = err.conflict?.driverName || '다른 직원';
         const conflictStart = err.conflict?.start ? formatTimeHHMM(err.conflict.start) : reserveForm.startTime;
         setReserveConflict({
@@ -693,6 +702,9 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       if (!target) return null;
       const start = toKstIso(formVal.date, formVal.startTime);
       const stop = toKstIso(formVal.date, formVal.stopTime);
+      if (findSlotConflict(reservations, { driver: target.driver, start, stop, excludeId: target.id })) {
+        return { message: '이미 예약한 시간입니다. 기존 예약은 유지됩니다.' };
+      }
       const conflict = findSlotConflict(reservations, {
         vehicle: target.vehicle,
         start,
