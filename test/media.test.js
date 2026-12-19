@@ -278,3 +278,85 @@ test('Optional features O-01 (fuel receipt), O-02 (maintenance alerts & reset), 
     await srv.stop();
   }
 });
+
+test('Low-confidence OCR (< 0.8) requires retake or explicit manual confirmation before start/finish', async () => {
+  let startUploads = 0;
+  const srv = await startTestServer({
+    ocrOptions: {
+      customDashboardAnalyzer: async (_buf, _mime, ctx) => {
+        if (ctx.kind === 'start') {
+          startUploads += 1;
+          if (startUploads === 1) {
+            return { odometer: 30521, unit: 'km', readable: true, confidence: 0.62, evidence: 'blurry', reason: null };
+          }
+          return { odometer: 30252, unit: 'km', readable: true, confidence: 0.96, evidence: 'sharp retake', reason: null };
+        }
+        return { odometer: 30400, unit: 'km', readable: true, confidence: 0.55, evidence: 'glare', reason: null };
+      },
+    },
+  });
+
+  try {
+    const draft = await srv.req('/trips', {
+      method: 'POST',
+      user: 1,
+      body: { vehicle: 1, project: 1, origin: '본사', destination: '판교' },
+    });
+    const id = draft.data.id;
+
+    // 1. Low-confidence start photo -> status '확인 필요', low_confidence=true, blocks /start
+    const p1Low = await srv.uploadPhoto(id, 'start', makeTestPng(1));
+    assert.equal(p1Low.status, 200);
+    assert.equal(p1Low.data.status, '확인 필요');
+    assert.equal(p1Low.data.low_confidence, true);
+    assert.equal(p1Low.data.needs_manual_or_retake, true);
+
+    const blockedStart = await srv.req(`/trips/${id}/start`, {
+      method: 'POST',
+      user: 1,
+      body: { at: '2026-12-19T09:00:00+09:00', odo: 30521 },
+    });
+    assert.equal(blockedStart.status, 422);
+    assert.equal(blockedStart.data.code, 'LOW_CONFIDENCE_ACK_REQUIRED');
+
+    // 2. Retake with sharp photo (confidence 0.96) -> unblocks /start without manualConfirmed
+    const p1Sharp = await srv.uploadPhoto(id, 'start', makeTestPng(2));
+    assert.equal(p1Sharp.status, 200);
+    assert.equal(p1Sharp.data.low_confidence, false);
+    assert.equal(p1Sharp.data.status, 'ok');
+
+    const okStart = await srv.req(`/trips/${id}/start`, {
+      method: 'POST',
+      user: 1,
+      body: { at: '2026-12-19T09:00:00+09:00', odo: 30252 },
+    });
+    assert.equal(okStart.status, 200);
+
+    // 3. Low-confidence arrival photo -> blocks /finish until explicit manualConfirmed=true
+    const p2Low = await srv.uploadPhoto(id, 'end', makeTestPng(3));
+    assert.equal(p2Low.status, 200);
+    assert.equal(p2Low.data.low_confidence, true);
+
+    const blockedFinish = await srv.req(`/trips/${id}/finish`, {
+      method: 'POST',
+      user: 1,
+      body: { at: '2026-12-19T10:30:00+09:00', odo: 30400 },
+    });
+    assert.equal(blockedFinish.status, 422);
+    assert.equal(blockedFinish.data.code, 'LOW_CONFIDENCE_ACK_REQUIRED');
+
+    // Manual entry confirmation succeeds, preserves immutable first_odo, and flags LOW_CONFIDENCE + EDITED
+    const okFinish = await srv.req(`/trips/${id}/finish`, {
+      method: 'POST',
+      user: 1,
+      body: { at: '2026-12-19T10:30:00+09:00', odo: 30380, manualConfirmed: true },
+    });
+    assert.equal(okFinish.status, 200);
+    assert.equal(okFinish.data.km, 128);
+    assert.equal(okFinish.data.ai_summary.end_first_odo, 30400);
+    assert.ok(okFinish.data.flags_list.includes('LOW_CONFIDENCE'));
+    assert.ok(okFinish.data.flags_list.includes('EDITED'));
+  } finally {
+    await srv.stop();
+  }
+});

@@ -910,8 +910,17 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
         // Ignore stale response if user retaked or switched to manual entry!
         if (uploadSeqRef.current !== seq) return;
 
+        const LOW_CONF_THRESHOLD = 0.8;
+        const isLowConfidence =
+          Boolean(res?.low_confidence) ||
+          (res?.first_odo != null && typeof res?.confidence === 'number' && res.confidence < LOW_CONF_THRESHOLD);
+        const needsReview = res?.first_odo == null || isLowConfidence || Boolean(res?.needs_manual_or_retake);
+        const confPct = typeof res?.confidence === 'number' ? Math.round(res.confidence * 100) : null;
+
         const photoMeta = {
           ...res,
+          low_confidence: isLowConfidence,
+          manualConfirmed: false,
           fileName: res?.fileName || file.name || (kind === 'start' ? '출발 사진.jpg' : '도착 사진.jpg'),
           previewUrl: res?.previewUrl || localPreview,
         };
@@ -921,12 +930,16 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
             ...prev,
             startPhoto: photoMeta,
           }));
-          if (res?.first_odo == null) {
+          if (needsReview) {
             setOcrFailInfo({
               phase: 'start',
               fileName: photoMeta.fileName,
-              reason:
-                res?.reason && res.reason !== 'MANUAL_REQUIRED'
+              firstOdo: res?.first_odo ?? null,
+              confidence: res?.confidence ?? null,
+              lowConfidence: isLowConfidence,
+              reason: isLowConfidence
+                ? `AI 인식 신뢰도가 낮습니다${confPct != null ? ` (${confPct}%)` : ''}. 재촬영하거나 누적거리를 직접 입력해 주세요.`
+                : res?.reason && res.reason !== 'MANUAL_REQUIRED'
                   ? res.reason
                   : '반사 때문에 마지막 숫자를 읽지 못했습니다.',
               manualInput: '',
@@ -943,12 +956,16 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
             endPhoto: photoMeta,
             acknowledged: false,
           }));
-          if (res?.first_odo == null) {
+          if (needsReview) {
             setOcrFailInfo({
               phase: 'end',
               fileName: photoMeta.fileName,
-              reason:
-                res?.reason && res.reason !== 'MANUAL_REQUIRED'
+              firstOdo: res?.first_odo ?? null,
+              confidence: res?.confidence ?? null,
+              lowConfidence: isLowConfidence,
+              reason: isLowConfidence
+                ? `AI 인식 신뢰도가 낮습니다${confPct != null ? ` (${confPct}%)` : ''}. 재촬영하거나 누적거리를 직접 입력해 주세요.`
+                : res?.reason && res.reason !== 'MANUAL_REQUIRED'
                   ? res.reason
                   : '반사 때문에 마지막 숫자를 읽지 못했습니다.',
               manualInput: '',
@@ -1003,7 +1020,12 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       setTripDraft((prev) => ({
         ...prev,
         odo1: parsed,
-        startPhoto: { ...(prev.startPhoto || {}), fileName: ocrFailInfo.fileName, first_odo: null },
+        startPhoto: {
+          ...(prev.startPhoto || {}),
+          fileName: ocrFailInfo.fileName,
+          first_odo: prev.startPhoto?.first_odo ?? ocrFailInfo.firstOdo ?? null,
+          manualConfirmed: true,
+        },
       }));
       go('S13');
     } else {
@@ -1011,7 +1033,12 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       setTripDraft((prev) => ({
         ...prev,
         odo2: parsed,
-        endPhoto: { ...(prev.endPhoto || {}), fileName: ocrFailInfo.fileName, first_odo: null },
+        endPhoto: {
+          ...(prev.endPhoto || {}),
+          fileName: ocrFailInfo.fileName,
+          first_odo: prev.endPhoto?.first_odo ?? ocrFailInfo.firstOdo ?? null,
+          manualConfirmed: true,
+        },
       }));
       go('S17');
     }
@@ -1020,6 +1047,11 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
   // S13 -> S15: Confirm departure & start trip (POST /trips/{id}/start)
   const confirmStartTrip = useCallback(async () => {
     if (submitLockRef.current) return;
+    if (tripDraft.startPhoto?.low_confidence && !tripDraft.startPhoto?.manualConfirmed) {
+      showToast('신뢰도가 낮습니다. 재촬영하거나 누적거리를 직접 입력해 주세요.');
+      go('S14');
+      return;
+    }
     const odo = parseNonNegativeInt(odoInput);
     if (odo === null) {
       showToast('유효한 출발 누적거리를 입력해 주세요.');
@@ -1051,6 +1083,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
         at: tripDraft.startAt,
         odo,
         acknowledge: false,
+        manualConfirmed: Boolean(tripDraft.startPhoto?.manualConfirmed),
       });
       setTripDraft((prev) => ({
         ...prev,
@@ -1063,8 +1096,13 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       if (Array.isArray(latestTrips)) setTrips(latestTrips);
       showToast('운행이 시작되었습니다.');
       go('S15');
-    } catch {
-      showToast('운행 시작 처리에 실패했습니다.');
+    } catch (err) {
+      if (err?.status === 422 && err?.detail === 'LOW_CONFIDENCE_ACK_REQUIRED') {
+        showToast('AI 신뢰도가 낮습니다. 재촬영하거나 누적거리를 직접 입력해 주세요.');
+        go('S14');
+      } else {
+        showToast('운행 시작 처리에 실패했습니다.');
+      }
     } finally {
       setBusy(false);
       submitLockRef.current = false;
@@ -1192,6 +1230,11 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       go('S18');
       return;
     }
+    if (tripDraft.endPhoto?.low_confidence && !tripDraft.endPhoto?.manualConfirmed) {
+      showToast('신뢰도가 낮습니다. 재촬영하거나 누적거리를 직접 입력해 주세요.');
+      go('S14');
+      return;
+    }
     if (validation.needsAck) {
       showToast('0 km 운행 또는 동일 사진 여부를 확인 체크해 주세요.');
       return;
@@ -1210,6 +1253,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
           at: tripDraft.stopAt,
           odo: odo2,
           acknowledge: Boolean(tripDraft.acknowledged),
+          manualConfirmed: Boolean(tripDraft.endPhoto?.manualConfirmed),
         });
         setCompletedTrip(finished);
       }
@@ -1238,7 +1282,10 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
         go('S52');
       }
     } catch (err) {
-      if (err?.status === 422 && err?.detail === 'REVERSED') {
+      if (err?.status === 422 && err?.detail === 'LOW_CONFIDENCE_ACK_REQUIRED') {
+        showToast('AI 신뢰도가 낮습니다. 재촬영하거나 누적거리를 직접 입력해 주세요.');
+        go('S14');
+      } else if (err?.status === 422 && err?.detail === 'REVERSED') {
         setFinishIssues(validation.issues.length ? validation.issues : [{ code: 'ODO_REVERSED', message: '출발·도착 시간 또는 누적거리를 다시 확인해 주세요.' }]);
         go('S18');
       } else if (err?.status === 422 && err?.detail === 'ACK_REQUIRED') {

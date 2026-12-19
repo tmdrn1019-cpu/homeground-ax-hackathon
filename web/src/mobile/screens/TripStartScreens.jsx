@@ -502,11 +502,18 @@ export function ScreenS13({ c }) {
   };
 }
 
-// S14 계기판 확인 필요 (인식 실패 / 직접 입력)
+// S14 계기판 확인 필요 (인식 실패 / 낮은 신뢰도 / 직접 입력)
 export function ScreenS14({ c }) {
   const cameraRef = useRef(null);
   const fileRef = useRef(null);
   const phase = c.ocrFailInfo.phase || 'start';
+  const hasManualDigits = String(c.ocrFailInfo.manualInput || '').replace(/[^\d]/g, '').length > 0;
+  const confPct =
+    typeof c.ocrFailInfo.confidence === 'number' ? Math.round(c.ocrFailInfo.confidence * 100) : null;
+  const firstAiDisplay =
+    c.ocrFailInfo.firstOdo != null
+      ? `${formatKm(c.ocrFailInfo.firstOdo)} (신뢰도 ${confPct ?? '?'}% · 확인 필요)`
+      : '판독 불가';
 
   const onFileSelected = (e) => {
     const file = e.target.files?.[0];
@@ -565,7 +572,7 @@ export function ScreenS14({ c }) {
         </GlassPanel>
 
         <GlassPanel>
-          <InfoRow icon={<DocIcon size={17} />} label="최초 인식" value="판독 불가" />
+          <InfoRow icon={<DocIcon size={17} />} label="최초 인식" value={firstAiDisplay} />
           <InputField
             id="s14-manual-odo"
             icon={<GaugeIcon size={16} />}
@@ -577,13 +584,18 @@ export function ScreenS14({ c }) {
             onChange={(val) => c.setOcrFailInfo((prev) => ({ ...prev, manualInput: val }))}
             placeholder="예: 25,086 km"
           />
-          <p className="m-helper">입력한 값은 직접 입력으로 기록됩니다.</p>
+          <p className="m-helper">
+            {c.ocrFailInfo.lowConfidence
+              ? '신뢰도가 낮아 재촬영하거나 누적거리를 직접 입력해야 다음 단계로 진행할 수 있습니다.'
+              : '입력한 값은 직접 입력으로 기록됩니다.'}
+          </p>
         </GlassPanel>
       </>
     ),
     cta: {
       label: '입력값 확인',
       onClick: c.confirmManualOdo,
+      disabled: !hasManualDigits,
     },
   };
 }
