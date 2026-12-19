@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import healthRouter from './routes/health.js';
+import ocrRouter from './routes/ocr.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const rootDir = path.resolve(path.dirname(__filename), '..');
@@ -23,6 +24,7 @@ app.use('/uploads', express.static(uploadsDir));
 
 // API 라우터 연결
 app.use('/api/health', healthRouter);
+app.use('/api/ocr', ocrRouter);
 
 app.use('/api', (_req, res) => {
   res.status(404).json({ error: '요청한 API를 찾을 수 없습니다.' });
