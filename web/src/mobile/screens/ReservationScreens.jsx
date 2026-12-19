@@ -18,6 +18,7 @@ import {
   WarningBanner,
 } from '../components/Layout.jsx';
 import { VehicleCard } from '../components/Visuals.jsx';
+import { CalendarDateField } from '../components/CalendarDateField.jsx';
 import {
   findSlotConflict,
   formatDateDotShort,
@@ -133,14 +134,12 @@ export function ScreenS05({ c }) {
         <PageTitle icon={<CarIcon size={24} />} title="차량 예약" />
 
         <GlassPanel>
-          <InputField
+          <CalendarDateField
             id="s05-date"
-            icon={<CalendarIcon size={16} />}
             label="예약 날짜"
-            type="date"
             value={date}
-            displayValue={formatDateDotShort(date)}
-            rightIcon="chevron"
+            maxDays={30}
+            reservations={c.reservations}
             onChange={(val) => updateReserveAndCheck({ date: val })}
           />
 
@@ -535,14 +534,12 @@ export function ScreenS08({ c }) {
         <GlassPanel>
           <VehicleCard vehicle={car} badge="법인차량" />
 
-          <InputField
+          <CalendarDateField
             id="s08-date"
-            icon={<CalendarIcon size={16} />}
             label="예약일"
-            type="date"
             value={c.editReserveForm.date}
-            displayValue={formatDateDotShort(c.editReserveForm.date)}
-            rightIcon="chevron"
+            maxDays={30}
+            reservations={c.reservations}
             onChange={(val) => c.updateEditReserveForm({ date: val })}
           />
 

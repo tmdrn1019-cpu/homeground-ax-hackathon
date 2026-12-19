@@ -80,8 +80,11 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
 
   function handle(userId, method, rawPath, body) {
     const url = new URL(rawPath, 'http://mock');
-    // S25 직원 선택 전에는 사용자 없이 직원 목록만 허용 (데모 진입용)
-    const u = userId == null && method === 'GET' && url.pathname === '/users' ? { id: 0, role: 'staff' } : userOf(userId);
+    // S25 직원 선택 전에는 사용자 없이 직원 목록·조직도만 허용 (데모 진입용)
+    const u =
+      userId == null && method === 'GET' && (url.pathname === '/users' || url.pathname === '/org-chart')
+        ? { id: 0, role: 'staff' }
+        : userOf(userId);
     const q = url.searchParams;
     const seg = url.pathname.replace(/^\/+/, '').split('/');
     const [root, id, sub] = seg;
@@ -91,6 +94,20 @@ export function createMockServer({ seed = createSeed(), latency = 0 } = {}) {
       case 'GET /users': {
         const s = q.get('q') || '';
         return db.users.filter((x) => (x.name + x.dept).includes(s)).map(({ id: i, name, dept, role }) => ({ id: i, name, dept, role }));
+      }
+      case 'GET /org-chart': {
+        const byDept = new Map();
+        for (const x of db.users) {
+          if (!byDept.has(x.dept)) byDept.set(x.dept, []);
+          byDept.get(x.dept).push({ id: x.id, EmpName: x.name, role: x.role });
+        }
+        return [...byDept.entries()].map(([DeptName, employees], idx) => ({
+          DeptSeq: idx + 1,
+          UppDeptSeq: 0,
+          DeptName,
+          employees,
+          children: [],
+        }));
       }
       case 'GET /projects': {
         const s = (q.get('q') || '').toLowerCase();

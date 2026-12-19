@@ -323,6 +323,7 @@ test('Express API /api/fuel-prices 조회 및 관리자 전용 오피넷 키 검
   const { app, close } = await createApp({
     dbPath: ':memory:',
     disableFrontend: true,
+    erpOptions: { enabled: false },
     fuelPriceOptions: { apiKey: '', fetchImpl: mockFetch },
   });
 

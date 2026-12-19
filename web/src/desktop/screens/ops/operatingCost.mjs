@@ -42,13 +42,20 @@ export function writeStoredJson(key, value) {
 }
 
 const MODEL_SPEC_PRESETS = [
+  // 실제 사내 ERP 법인차량 12종 + 시연/일반 차종 기준연비 프리셋
   { match: /아반떼|avante/i, fuelType: 'gasoline', efficiency: 15.0, seats: 5, category: '세단', site: '본사' },
   { match: /투싼|tucson/i, fuelType: 'gasoline', efficiency: 10.0, seats: 5, category: 'SUV', site: '본사' },
+  { match: /쏘렌토|sorento/i, fuelType: 'diesel', efficiency: 12.8, seats: 5, category: 'SUV', site: '본사' },
   { match: /카니발|carnival/i, fuelType: 'diesel', efficiency: 9.5, seats: 9, category: '승합/RV', site: '본사' },
   { match: /스타리아|staria/i, fuelType: 'diesel', efficiency: 10.3, seats: 9, category: '승합/RV', site: '본사' },
+  { match: /g90/i, fuelType: 'gasoline', efficiency: 8.7, seats: 5, category: '대형 세단', site: '본사' },
+  { match: /gv80/i, fuelType: 'gasoline', efficiency: 8.5, seats: 5, category: '대형 SUV', site: '본사' },
+  { match: /g80/i, fuelType: 'gasoline', efficiency: 9.8, seats: 5, category: '대형 세단', site: '본사' },
   { match: /그랜저|grandeur/i, fuelType: 'gasoline', efficiency: 11.2, seats: 5, category: '세단', site: '본사' },
+  { match: /k8|케이8/i, fuelType: 'gasoline', efficiency: 11.4, seats: 5, category: '세단', site: '본사' },
   { match: /쏘나타|sonata/i, fuelType: 'gasoline', efficiency: 13.5, seats: 5, category: '세단', site: '본사' },
   { match: /k5|케이5/i, fuelType: 'gasoline', efficiency: 13.0, seats: 5, category: '세단', site: '본사' },
+  { match: /포터|porter|봉고/i, fuelType: 'diesel', efficiency: 9.2, seats: 3, category: '화물', site: '본사' },
   { match: /스포티지|sportage/i, fuelType: 'gasoline', efficiency: 11.5, seats: 5, category: 'SUV', site: '본사' },
   { match: /레이|모닝|캐스퍼/i, fuelType: 'gasoline', efficiency: 14.3, seats: 4, category: '경차', site: '본사' },
   { match: /아이오닉|ev6|ev3/i, fuelType: 'ev', efficiency: 5.5, seats: 5, category: '전기차', site: '본사' },
@@ -107,7 +114,7 @@ export function createDemoScenarioData(month = '2026-12', options = {}) {
   const vehicles = [
     {
       id: 901,
-      plate: '11가 2026',
+      plate: '678바9012',
       model: '투싼',
       owner: null,
       active: 1,
@@ -119,7 +126,7 @@ export function createDemoScenarioData(month = '2026-12', options = {}) {
     },
     {
       id: 902,
-      plate: '22나 3045',
+      plate: '446라3548',
       model: '아반떼',
       owner: null,
       active: 1,
@@ -131,7 +138,7 @@ export function createDemoScenarioData(month = '2026-12', options = {}) {
     },
     {
       id: 903,
-      plate: '12가 3456',
+      plate: '195호6707',
       model: '카니발',
       owner: null,
       active: 1,

@@ -3,7 +3,8 @@ import { AppError } from '../utils/errors.js';
 export function createActorMiddleware(db) {
   return function resolveActor(req, _res, next) {
     // Public metadata endpoints that may be called before user selection
-    const isPublicUserList = req.method === 'GET' && (req.path === '/users' || req.path === '/health');
+    const isPublicUserList =
+      req.method === 'GET' && (req.path === '/users' || req.path === '/org-chart' || req.path === '/health');
     const rawHeader = req.get('x-demo-user') || (req.method === 'GET' && req.path.startsWith('/photos/') ? req.query.demoUser : undefined);
 
     if (rawHeader === undefined || rawHeader === null || String(rawHeader).trim() === '') {
