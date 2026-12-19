@@ -144,10 +144,19 @@ export async function createApp(options = {}) {
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
-  const port = Number(process.env.PORT || 3000);
-  const host = process.env.HOST || '0.0.0.0';
+  const demo = process.argv.includes('--company-demo');
+  const port = demo ? 3001 : Number(process.env.PORT || 3000);
+  const host = demo ? '127.0.0.1' : process.env.HOST || '0.0.0.0';
+  const demoOptions = demo ? {
+    allowedOrigins: 'http://localhost:3001,http://127.0.0.1:3001',
+    ocrOptions: {
+      provider: 'local', companyDemo: true, apiKey: process.env.LLM_KEY?.trim() || '',
+      localModel: 'qwen3.5:27b', localBaseUrl: 'http://192.168.51.238/llm/v1',
+    },
+  } : {};
+  if (demo && !demoOptions.ocrOptions.apiKey) console.warn('[Demo] LLM_KEY missing: manual entry only.');
 
-  createApp()
+  createApp(demoOptions)
     .then(({ app, close }) => {
       const server = app.listen(port, host, () => {
         console.log(`[Drive Server] listening on http://${host === '0.0.0.0' ? 'localhost' : host}:${port}`);

@@ -271,7 +271,7 @@ async function callOpenAiResponses({ fetchImpl, apiKey, model, systemPrompt, use
   return JSON.parse(text);
 }
 
-async function callLocalChatCompletions({ fetchImpl, baseUrl, apiKey, model, systemPrompt, userPrompt, buffer, mimeType }) {
+async function callLocalChatCompletions({ companyDemo, schema, schemaName, fetchImpl, baseUrl, apiKey, model, systemPrompt, userPrompt, buffer, mimeType }) {
   const dataUrl = `data:${mimeType};base64,${buffer.toString('base64')}`;
   const url = baseUrl.endsWith('/chat/completions') ? baseUrl : `${baseUrl}/chat/completions`;
   const headers = { 'Content-Type': 'application/json' };
@@ -280,8 +280,13 @@ async function callLocalChatCompletions({ fetchImpl, baseUrl, apiKey, model, sys
   const res = await fetchImpl(url, {
     method: 'POST',
     headers,
+    ...(companyDemo ? { signal: AbortSignal.timeout(120000), redirect: 'error' } : {}),
     body: JSON.stringify({
       model,
+      ...(companyDemo ? {
+        reasoning_effort: 'none',
+        response_format: { type: 'json_schema', json_schema: { name: schemaName, schema } },
+      } : {}),
       temperature: 0,
       messages: [
         { role: 'system', content: systemPrompt },
@@ -309,6 +314,14 @@ async function callLocalChatCompletions({ fetchImpl, baseUrl, apiKey, model, sys
 }
 
 export function createOcrService(options = {}) {
+  let pending = Promise.resolve();
+  function localRequest(params) {
+    if (!options.companyDemo) return callLocalChatCompletions(params);
+    if (!params.apiKey) throw new Error('MISSING_LLM_KEY');
+    const job = pending.then(() => callLocalChatCompletions({ ...params, companyDemo: true }));
+    pending = job.catch(() => {});
+    return job;
+  }
   let cachedGemini = null;
   let cachedGeminiKey = null;
   const fetchImpl = options.fetch || globalThis.fetch;
@@ -369,7 +382,8 @@ export function createOcrService(options = {}) {
 
     try {
       if (cfg.provider === 'local') {
-        const parsed = await callLocalChatCompletions({
+        const parsed = await localRequest({
+          schemaName: 'odometer_reading', schema: OPENAI_ODOMETER_SCHEMA,
           fetchImpl,
           baseUrl: cfg.localBaseUrl,
           apiKey: cfg.apiKey,
@@ -510,7 +524,8 @@ export function createOcrService(options = {}) {
 
     try {
       if (cfg.provider === 'local') {
-        const parsed = await callLocalChatCompletions({
+        const parsed = await localRequest({
+          schemaName: 'fuel_receipt', schema: OPENAI_RECEIPT_SCHEMA,
           fetchImpl,
           baseUrl: cfg.localBaseUrl,
           apiKey: cfg.apiKey,

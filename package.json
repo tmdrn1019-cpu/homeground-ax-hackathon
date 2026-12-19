@@ -8,6 +8,7 @@
     "dev": "node server/index.js",
     "build": "vite build",
     "start": "node server/index.js --prod",
+    "demo:local": "vite build && node server/index.js --company-demo --prod",
     "test": "node --test test/*.test.js test/*.test.mjs",
     "test:all": "node --test drive-kit/starter/rules.test.mjs test/*.test.js test/*.test.mjs",
     "seed": "node scripts/seed.js",
