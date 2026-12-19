@@ -18,3 +18,20 @@
 
 - 과제 관련 코드와 자료는 이 저장소에서 관리합니다.
 - 저장소는 현재 비공개(Private)입니다.
+
+## 실행 방법
+
+Node.js 24 이상이 필요합니다.
+
+```bash
+npm install
+```
+
+환경 변수가 필요하면 `.env.example`을 참고해 `.env` 파일을 생성합니다 (`GEMINI_API_KEY`, `PORT`). `.env` 파일이 없어도 기본 설정(포트 `3000`)으로 실행됩니다.
+
+- 개발 실행: `npm run dev`
+  - 웹: `http://localhost:3000`
+  - 모바일(같은 네트워크): `http://<PC-LAN-IP>:3000/m`
+- 운영 빌드 및 실행: `npm run build && npm start`
+- 테스트 실행: `npm test`
+
