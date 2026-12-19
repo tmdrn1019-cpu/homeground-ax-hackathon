@@ -1,0 +1,15 @@
+CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,name TEXT,dept TEXT,role TEXT);
+CREATE TABLE IF NOT EXISTS projects(id INTEGER PRIMARY KEY,name TEXT,code TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS vehicles(id INTEGER PRIMARY KEY,plate TEXT UNIQUE,model TEXT,owner INTEGER REFERENCES users,active INTEGER DEFAULT 1);
+CREATE TABLE IF NOT EXISTS reservations(id INTEGER PRIMARY KEY,vehicle INTEGER REFERENCES vehicles,driver INTEGER REFERENCES users,start TEXT,stop TEXT,project INTEGER REFERENCES projects,destination TEXT,cancelled INTEGER DEFAULT 0,CHECK(start<stop));
+CREATE INDEX IF NOT EXISTS slots ON reservations(vehicle,cancelled,start,stop);
+CREATE TABLE IF NOT EXISTS trips(id INTEGER PRIMARY KEY,driver INTEGER REFERENCES users,vehicle INTEGER REFERENCES vehicles,project INTEGER REFERENCES projects,reservation INTEGER UNIQUE REFERENCES reservations,origin TEXT,destination TEXT,state TEXT DEFAULT 'draft',start TEXT,stop TEXT,odo1 INTEGER,odo2 INTEGER,km INTEGER GENERATED ALWAYS AS (odo2-odo1) STORED,review TEXT DEFAULT 'pending',flags TEXT DEFAULT '',details TEXT DEFAULT '{}',version INTEGER DEFAULT 1,CHECK(odo2>=odo1),CHECK(stop>=start));
+CREATE UNIQUE INDEX IF NOT EXISTS busy ON trips(vehicle) WHERE state='running';
+CREATE UNIQUE INDEX IF NOT EXISTS driving ON trips(driver) WHERE state='running';
+CREATE TABLE IF NOT EXISTS photos(id INTEGER PRIMARY KEY,trip INTEGER REFERENCES trips,kind TEXT,sha TEXT,uploaded TEXT,captured TEXT,bytes BLOB,first_odo INTEGER,reason TEXT);
+CREATE TABLE IF NOT EXISTS rates(month TEXT PRIMARY KEY,rate INTEGER);
+CREATE TABLE IF NOT EXISTS expenses(trip INTEGER PRIMARY KEY REFERENCES trips,rate INTEGER,extras INTEGER);
+CREATE TABLE IF NOT EXISTS edits(id INTEGER PRIMARY KEY,trip INTEGER REFERENCES trips,actor INTEGER REFERENCES users,prior TEXT,new TEXT,reason TEXT,ts TEXT);
+INSERT OR IGNORE INTO users VALUES(1,'데모A','개발','staff'),(2,'데모B','영업','staff'),(3,'관리자','운영','admin');
+INSERT OR IGNORE INTO projects VALUES(1,'AX 설비 점검','AX-026'),(2,'물류 자동화','AX-031');
+INSERT OR IGNORE INTO vehicles VALUES(1,'DEMO01','카니발',NULL,1),(2,'DEMO02','아반떼',1,1);
