@@ -110,6 +110,7 @@ export async function startTestServer(options = {}) {
     disableFrontend: true,
     seedDemo: options.seedDemo ?? true,
     ocrOptions: options.ocrOptions || { provider: 'manual' },
+    erpOptions: options.erpOptions || { enabled: false },
     templatesDir: options.templatesDir,
   });
 

@@ -38,8 +38,12 @@ export async function createApp(options = {}) {
     seedDemoData(db);
   }
 
-  const providers = options.providers || createProviders(db);
+  const providers = options.providers || createProviders(db, { erpOptions: options.erpOptions });
   const ocr = options.ocr || createOcrService(options.ocrOptions || {});
+
+  if (providers.erp?.enabled && options.syncErpOnStart !== false) {
+    await providers.syncFromErp();
+  }
 
   const app = express();
   app.disable('x-powered-by');
@@ -71,6 +75,8 @@ export async function createApp(options = {}) {
     providers: {
       org: providers.org.name,
       projects: providers.projects.name,
+      expenseCategories: providers.expenseCategories?.name || 'local-default',
+      erp: providers.getSyncState ? providers.getSyncState() : { enabled: false },
     },
     templates: {
       corporate: Boolean(locateTemplatePath('corporate', options.templatesDir)),

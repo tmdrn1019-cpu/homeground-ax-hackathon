@@ -282,11 +282,6 @@ export default function App() {
   }, [users, actorId]);
 
   const isMobileRoute = pathname === '/m' || pathname.startsWith('/m/');
-  const isDesktopRoute =
-    pathname === '/employee' ||
-    pathname.startsWith('/employee/') ||
-    pathname === '/admin' ||
-    pathname.startsWith('/admin/');
 
   const mobileMod = useDynamicModule(mobileModules);
   const desktopMod = useDynamicModule(desktopModules);
@@ -328,27 +323,20 @@ export default function App() {
     );
   }
 
-  if (isDesktopRoute) {
-    if (desktopMod.loading) {
-      return (
-        <ShellFrame actor={actor} navigate={navigate} activeNav="home">
-          <div className="glass-panel">웹 화면을 불러오는 중입니다...</div>
-        </ShellFrame>
-      );
-    }
-    if (desktopMod.Component) {
-      const DesktopApp = desktopMod.Component;
-      return (
-        <DesktopApp
-          api={api}
-          actor={actor}
-          navigate={navigate}
-          users={users}
-          setActor={handleSelectActor}
-          pathname={pathname}
-        />
-      );
-    }
+  // Mount T2 DesktopApp across /, /employee/*, /admin/* with live createDrive factory
+  if (desktopMod.loading) {
+    return (
+      <ShellFrame actor={actor} navigate={navigate} activeNav="home">
+        <div className="glass-panel">웹 화면을 불러오는 중입니다...</div>
+      </ShellFrame>
+    );
+  }
+  if (desktopMod.Component) {
+    const DesktopApp = desktopMod.Component;
+    return <DesktopApp api={createDrive} actor={null} navigate={navigate} />;
+  }
+
+  if (pathname !== '/') {
     return (
       <ModuleFallback
         area="desktop"

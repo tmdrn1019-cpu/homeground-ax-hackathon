@@ -120,17 +120,50 @@ function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeRe
 export function createRouter({ db, providers }) {
   const router = express.Router();
 
-  // ---------------- Users & Projects (Providers) ----------------
+  // ---------------- Users, Org Chart, Projects & Expense Categories (Providers / ERP) ----------------
   router.get('/users', (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : '';
     const rows = providers.org.listUsers(q);
     res.json(rows);
   });
 
-  router.get('/projects', (req, res) => {
-    const q = typeof req.query.q === 'string' ? req.query.q : '';
-    const rows = providers.projects.listProjects(q, req.actor?.id || null);
-    res.json(rows);
+  router.get('/org-chart', async (_req, res, next) => {
+    try {
+      const tree = await providers.org.getOrgChart();
+      res.json(tree);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/projects', async (req, res, next) => {
+    try {
+      const q = typeof req.query.q === 'string' ? req.query.q : '';
+      const limit = req.query.limit ? Number(req.query.limit) : 10;
+      const rows = await providers.projects.listProjects(q, req.actor?.id || null, limit);
+      res.json(rows);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/expense-categories', async (_req, res, next) => {
+    try {
+      const categories = await providers.expenseCategories.list();
+      res.json(categories);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/erp/sync', async (req, res, next) => {
+    try {
+      requireAdmin(req.actor);
+      const status = await providers.syncFromErp({ force: true });
+      res.json(status);
+    } catch (err) {
+      next(err);
+    }
   });
 
   // ---------------- Vehicles (W-04, M-01) ----------------

@@ -137,8 +137,39 @@ export function buildMaintenanceOverview(db, vehicleIdFilter = null) {
   return { vehicles: items, alerts };
 }
 
+function formatMaintenanceRecord(r) {
+  return {
+    ...r,
+    // T2 Desktop compatibility aliases
+    vehicle: Number(r.vehicle_id),
+    date: r.service_date,
+    item: r.item_label,
+    odo: Number(r.odo_at_service),
+    interval: Number(r.interval_km),
+    notice: Number(r.alert_before_km),
+  };
+}
+
 export function registerMaintenanceRoutes(router, { db }) {
+  // Returns flat array of maintenance records (compatible with T2 Desktop Maintenance.jsx)
+  // Pass ?format=overview or call GET /maintenance/overview for nested vehicle/alert summary.
   router.get('/maintenance', (req, res) => {
+    const vehicleId = req.query.vehicle ? Number(req.query.vehicle) : null;
+    if (vehicleId !== null && (!Number.isSafeInteger(vehicleId) || vehicleId <= 0)) {
+      throw new AppError(400, 'INVALID_ID', '유효하지 않은 차량 ID입니다.');
+    }
+    if (req.query.format === 'overview') {
+      return res.json(buildMaintenanceOverview(db, vehicleId));
+    }
+    const rows = vehicleId
+      ? db
+          .prepare('SELECT * FROM maintenance_records WHERE vehicle_id = ? ORDER BY service_date DESC, id DESC')
+          .all(vehicleId)
+      : db.prepare('SELECT * FROM maintenance_records ORDER BY service_date DESC, id DESC').all();
+    return res.json(rows.map(formatMaintenanceRecord));
+  });
+
+  router.get('/maintenance/overview', (req, res) => {
     const vehicleId = req.query.vehicle ? Number(req.query.vehicle) : null;
     if (vehicleId !== null && (!Number.isSafeInteger(vehicleId) || vehicleId <= 0)) {
       throw new AppError(400, 'INVALID_ID', '유효하지 않은 차량 ID입니다.');
@@ -162,29 +193,38 @@ export function registerMaintenanceRoutes(router, { db }) {
     const vehicle = db.prepare('SELECT id FROM vehicles WHERE id = ? AND owner IS NULL').get(vehicleId);
     assertCond(vehicle, 404, 'NOT_FOUND', '법인차량을 찾을 수 없습니다.');
 
-    const itemType = typeof body.item_type === 'string' && body.item_type.trim() ? body.item_type.trim() : 'engine_oil';
+    const rawLabel = typeof body.item_label === 'string' && body.item_label.trim()
+      ? body.item_label.trim()
+      : typeof body.item === 'string' && body.item.trim()
+        ? body.item.trim()
+        : '';
+    const itemType =
+      typeof body.item_type === 'string' && body.item_type.trim()
+        ? body.item_type.trim()
+        : rawLabel === '타이어'
+          ? 'tire'
+          : rawLabel === '엔진오일'
+            ? 'engine_oil'
+            : rawLabel || 'engine_oil';
     const itemLabel =
-      typeof body.item_label === 'string' && body.item_label.trim()
-        ? body.item_label.trim()
-        : itemType === 'tire'
-          ? '타이어'
-          : itemType === 'engine_oil'
-            ? '엔진오일'
-            : itemType;
-    const serviceDate = parseDateOrThrow(body.service_date || nowKst().slice(0, 10), 'service_date');
+      rawLabel ||
+      (itemType === 'tire' ? '타이어' : itemType === 'engine_oil' ? '엔진오일' : itemType);
+
+    const serviceDate = parseDateOrThrow(body.service_date || body.date || nowKst().slice(0, 10), 'service_date');
+    const rawOdo = body.odo_at_service ?? body.odo;
     const odoAtService =
-      body.odo_at_service !== undefined && body.odo_at_service !== null
-        ? Number(body.odo_at_service)
-        : getVehicleCurrentOdo(db, vehicleId);
+      rawOdo !== undefined && rawOdo !== null ? Number(rawOdo) : getVehicleCurrentOdo(db, vehicleId);
     assertCond(Number.isSafeInteger(odoAtService) && odoAtService >= 0, 422, 'ODO_INVALID', '정비 시점 누적거리가 올바르지 않습니다.');
 
     const cost = body.cost !== undefined ? Number(body.cost) : 0;
     assertCond(Number.isSafeInteger(cost) && cost >= 0, 422, 'INVALID_AMOUNT', '정비 비용이 올바르지 않습니다.');
 
-    const intervalKm = body.interval_km !== undefined ? Number(body.interval_km) : itemType === 'tire' ? 40000 : 10000;
+    const rawInterval = body.interval_km ?? body.interval;
+    const intervalKm = rawInterval !== undefined ? Number(rawInterval) : itemType === 'tire' ? 40000 : 10000;
     assertCond(Number.isSafeInteger(intervalKm) && intervalKm > 0, 422, 'INVALID_INTERVAL', '교환 주기는 1 km 이상이어야 합니다.');
 
-    const alertBeforeKm = body.alert_before_km !== undefined ? Number(body.alert_before_km) : 1000;
+    const rawNotice = body.alert_before_km ?? body.notice;
+    const alertBeforeKm = rawNotice !== undefined ? Number(rawNotice) : 1000;
     assertCond(Number.isSafeInteger(alertBeforeKm) && alertBeforeKm >= 0, 422, 'INVALID_INTERVAL', '사전 알림 거리가 올바르지 않습니다.');
 
     const memo = typeof body.memo === 'string' ? body.memo.trim() : '';
@@ -213,8 +253,9 @@ export function registerMaintenanceRoutes(router, { db }) {
       return db.prepare('SELECT * FROM maintenance_records WHERE id = ?').get(info.lastInsertRowid);
     });
 
+    const formatted = formatMaintenanceRecord(record);
     const overview = buildMaintenanceOverview(db, vehicleId);
-    res.json({ record, status: overview.vehicles[0] || null });
+    res.json({ ...formatted, record: formatted, status: overview.vehicles[0] || null });
   });
 
   router.put('/maintenance/rules', (req, res) => {
