@@ -247,27 +247,90 @@ export function findSlotConflict(reservations, { vehicle, driver, start, stop, e
   );
 }
 
+function shiftDateYmd(dateStr, deltaDays) {
+  const parts = String(dateStr || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateStr;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+export function normalizeAlternativeSlot(slot, fallbackDate = null) {
+  if (!slot) return null;
+  if (slot.startHour && slot.stopHour) {
+    const date = slot.date || (slot.start ? splitKstIso(slot.start).date : fallbackDate);
+    const crossDay = Boolean(fallbackDate && date && date !== fallbackDate);
+    return {
+      date,
+      start: slot.start || (date ? toKstIso(date, slot.startHour) : null),
+      stop: slot.stop || (date ? toKstIso(date, slot.stopHour) : null),
+      startHour: slot.startHour,
+      stopHour: slot.stopHour,
+      crossDay,
+      label:
+        slot.label ||
+        (crossDay
+          ? `${formatDateMonthDay(toKstIso(date, slot.startHour))} ${slot.startHour} – ${slot.stopHour}`
+          : `${slot.startHour} – ${slot.stopHour}`),
+    };
+  }
+  if (slot.start && slot.stop) {
+    const s = splitKstIso(slot.start);
+    const e = splitKstIso(slot.stop);
+    if (!s.date || !s.time || !e.time) return null;
+    const crossDay = Boolean(fallbackDate && s.date !== fallbackDate);
+    return {
+      date: s.date,
+      start: slot.start,
+      stop: slot.stop,
+      startHour: s.time,
+      stopHour: e.time,
+      crossDay,
+      label: crossDay
+        ? `${formatDateMonthDay(slot.start)} ${s.time} – ${e.time}`
+        : `${s.time} – ${e.time}`,
+    };
+  }
+  return null;
+}
+
 export function suggestAlternativeSlot(
   reservations,
-  { vehicle, date, durationHours = 3, excludeId = null, preferFromHour = 9, skipStart = null },
+  { vehicle, driver = null, date, durationHours = 3, excludeId = null, preferFromHour = 8, skipStart = null },
 ) {
-  const hours = Math.max(1, Math.round(durationHours || 1));
-  const candidates = [];
-  for (let h = Math.max(9, preferFromHour); h + hours <= 20; h += 1) candidates.push(h);
-  for (let h = 9; h < Math.max(9, preferFromHour) && h + hours <= 20; h += 1) candidates.push(h);
+  const hours = Math.max(1, Math.min(12, Math.round(durationHours || 1)));
+  const startFrom = Math.max(8, Math.min(20, Number(preferFromHour) || 8));
 
-  for (const startHour of candidates) {
-    const start = toKstIso(date, `${pad2(startHour)}:00`);
-    const stop = toKstIso(date, `${pad2(startHour + hours)}:00`);
-    if (skipStart && start === skipStart) continue;
-    if (!findSlotConflict(reservations, { vehicle, start, stop, excludeId })) {
-      return {
-        start,
-        stop,
-        startHour: `${pad2(startHour)}:00`,
-        stopHour: `${pad2(startHour + hours)}:00`,
-        label: `${pad2(startHour)}:00 – ${pad2(startHour + hours)}:00`,
-      };
+  for (let dayOffset = 0; dayOffset <= 3; dayOffset += 1) {
+    const targetDate = dayOffset === 0 ? date : shiftDateYmd(date, dayOffset);
+    const minHour = dayOffset === 0 ? startFrom : 8;
+    const candidates = [];
+    for (let h = minHour; h + hours <= 21; h += 1) candidates.push(h);
+    if (dayOffset === 0) {
+      for (let h = 8; h < minHour && h + hours <= 21; h += 1) candidates.push(h);
+    }
+
+    for (const startHour of candidates) {
+      const start = toKstIso(targetDate, `${pad2(startHour)}:00`);
+      const stop = toKstIso(targetDate, `${pad2(startHour + hours)}:00`);
+      if (skipStart && start === skipStart) continue;
+      const vehConflict =
+        vehicle != null ? findSlotConflict(reservations, { vehicle, start, stop, excludeId }) : null;
+      const drvConflict =
+        driver != null ? findSlotConflict(reservations, { driver, start, stop, excludeId }) : null;
+      if (!vehConflict && !drvConflict) {
+        const crossDay = targetDate !== date;
+        return {
+          date: targetDate,
+          start,
+          stop,
+          startHour: `${pad2(startHour)}:00`,
+          stopHour: `${pad2(startHour + hours)}:00`,
+          crossDay,
+          label: crossDay
+            ? `${formatDateMonthDay(start)} ${pad2(startHour)}:00 – ${pad2(startHour + hours)}:00`
+            : `${pad2(startHour)}:00 – ${pad2(startHour + hours)}:00`,
+        };
+      }
     }
   }
   return null;

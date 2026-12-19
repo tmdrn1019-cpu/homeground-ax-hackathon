@@ -23,9 +23,11 @@ import { dayKey, fmtFullDate, fmtTime, todayKst } from '../lib/format.mjs';
 import Timeline from './reservations/Timeline.jsx';
 import ReservationForm from './reservations/ReservationForm.jsx';
 import {
+  computeConflictInfo,
   corporateVehicles,
   filterAdminReservations,
   formatRangeKst,
+  formatTimeOnlyRange,
   pad2,
   reservationStatus,
   shiftDay,
@@ -117,6 +119,21 @@ export default function Reservations({ mode = 'employee' }) {
         destination: prev.destination,
         project: prev.project,
       }));
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    }
+  }
+
+  function handleSelectVehicle(v) {
+    if (isAdmin) {
+      setEditView((ev) => (ev
+        ? { ...ev, form: { ...ev.form, vehicle: v.id } }
+        : { editing: null, form: makeBlankForm(day, v.id, actor?.id ?? null, 9) }));
+      return;
+    }
+    if (editView) {
+      setEditView((ev) => (ev ? { ...ev, form: { ...ev.form, vehicle: v.id } } : null));
+    } else {
+      setNewForm((prev) => ({ ...prev, vehicle: v.id }));
       formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }
@@ -315,6 +332,7 @@ export default function Reservations({ mode = 'employee' }) {
                   selectedVehicleId={editView ? editView.form.vehicle : newForm.vehicle}
                   onSelectFreeSlot={handleSelectFreeSlot}
                   onSelectReservation={handleSelectReservation}
+                  onSelectVehicle={handleSelectVehicle}
                   footer={
                     !editView ? (
                       isAdmin ? (
@@ -481,21 +499,68 @@ export default function Reservations({ mode = 'employee' }) {
         )}
       </AsyncView>
 
-      {viewOther && (
-        <Modal title="예약 상세" onClose={() => setViewOther(null)} footer={<Button onClick={() => setViewOther(null)}>닫기</Button>}>
-          <KV
-            items={[
-              ['차량', carName(viewOther.vehicle), 'car'],
-              ['예약자', driverLabel(viewOther.driver), 'user'],
-              ['이용일', fmtFullDate(viewOther.start), 'doc'],
-              ['시간', `${fmtTime(viewOther.start)} – ${fmtTime(viewOther.stop)}`, 'clock'],
-              ['목적지', viewOther.destination ?? '비공개', 'parking'],
-              ['프로젝트', projectLabel(viewOther.project), 'folder'],
-            ]}
-          />
-          <Notice tone="info">다른 직원의 예약은 변경하거나 취소할 수 없습니다.</Notice>
-        </Modal>
-      )}
+      {viewOther && (() => {
+        const fallback = computeConflictInfo(reservations, corpList, {
+          vehicleId: viewOther.vehicle,
+          driverId: actor?.id ?? null,
+          startIso: viewOther.start,
+          stopIso: viewOther.stop,
+        });
+        const applySlotToForm = (vehicleId, startIso, stopIso) => {
+          const s = toFormParts(startIso);
+          const e = toFormParts(stopIso);
+          setNewForm((prev) => ({
+            ...prev,
+            vehicle: vehicleId,
+            startDate: s.date,
+            startTime: s.time,
+            stopDate: e.date,
+            stopTime: e.time,
+          }));
+          if (s.date) setDay(s.date);
+          setViewOther(null);
+          formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        };
+        return (
+          <Modal title="예약 상세" onClose={() => setViewOther(null)} footer={<Button onClick={() => setViewOther(null)}>닫기</Button>}>
+            <KV
+              items={[
+                ['차량', carName(viewOther.vehicle), 'car'],
+                ['예약자', driverLabel(viewOther.driver), 'user'],
+                ['이용일', fmtFullDate(viewOther.start), 'doc'],
+                ['시간', `${fmtTime(viewOther.start)} – ${fmtTime(viewOther.stop)}`, 'clock'],
+                ['목적지', viewOther.destination ?? '비공개', 'parking'],
+                ['프로젝트', projectLabel(viewOther.project), 'folder'],
+              ]}
+            />
+            <Notice tone="info">다른 직원의 예약은 변경하거나 취소할 수 없습니다. 아래 대안으로 바로 예약할 수 있습니다.</Notice>
+            {(fallback.nearestSlot || fallback.altVehicles.length > 0) && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <span className="dk-label">대안 바로 선택</span>
+                <div className="dk-actions">
+                  {fallback.nearestSlot && (
+                    <Button
+                      variant="secondary"
+                      onClick={() => applySlotToForm(viewOther.vehicle, fallback.nearestSlot.start, fallback.nearestSlot.stop)}
+                    >
+                      가장 가까운 빈 시간 ({formatTimeOnlyRange(fallback.nearestSlot.start, fallback.nearestSlot.stop, dayKey(viewOther.start))})으로 예약
+                    </Button>
+                  )}
+                  {fallback.altVehicles.slice(0, 3).map((altCar) => (
+                    <Button
+                      key={altCar.id}
+                      variant="secondary"
+                      onClick={() => applySlotToForm(altCar.id, viewOther.start, viewOther.stop)}
+                    >
+                      빈 차량: {altCar.model} ({altCar.plate})로 예약
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </Modal>
+        );
+      })()}
 
       {cancelTarget && (
         <ConfirmModal

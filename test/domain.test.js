@@ -365,3 +365,98 @@ test('Return issue report is saved on finish, flagged as ISSUE_REPORTED for admi
     await srv.stop();
   }
 });
+
+test('Reservation fallback: DRIVER_BUSY & SLOT_TAKEN return alternativeSlot avoiding both vehicle and driver overlaps', async () => {
+  const srv = await startTestServer();
+  try {
+    const vehiclesRes = await srv.req('/vehicles', { user: 1 });
+    const corpCars = vehiclesRes.data.filter((v) => v.owner == null && v.active !== 0);
+    assert.ok(corpCars.length >= 2, 'need at least 2 corporate vehicles');
+    const carA = corpCars[0].id;
+    const carB = corpCars[1].id;
+
+    // User 1 books carA from 09:00 to 11:00
+    const r1 = await srv.req('/reservations', {
+      method: 'POST',
+      user: 1,
+      body: {
+        vehicle: carA,
+        start: '2026-12-21T09:00:00+09:00',
+        stop: '2026-12-21T11:00:00+09:00',
+        project: 1,
+        destination: '판교',
+      },
+    });
+    assert.equal(r1.status, 200);
+
+    // User 2 books carB from 11:00 to 13:00
+    const r2 = await srv.req('/reservations', {
+      method: 'POST',
+      user: 2,
+      body: {
+        vehicle: carB,
+        start: '2026-12-21T11:00:00+09:00',
+        stop: '2026-12-21T13:00:00+09:00',
+        project: 1,
+        destination: '수원',
+      },
+    });
+    assert.equal(r2.status, 200);
+
+    // User 1 tries to book carB from 09:00 to 11:00 -> 409 DRIVER_BUSY
+    // Nearest free slot for User 1 on carB must skip BOTH 09:00-11:00 (user 1 busy) AND 11:00-13:00 (carB busy) -> 13:00-15:00!
+    const driverBusy = await srv.req('/reservations', {
+      method: 'POST',
+      user: 1,
+      body: {
+        vehicle: carB,
+        start: '2026-12-21T09:00:00+09:00',
+        stop: '2026-12-21T11:00:00+09:00',
+        project: 1,
+        destination: '강남',
+      },
+    });
+    assert.equal(driverBusy.status, 409);
+    assert.equal(driverBusy.data.code, 'DRIVER_BUSY');
+    assert.ok(driverBusy.data.conflict);
+    assert.equal(driverBusy.data.alternativeSlot.start, '2026-12-21T13:00:00+09:00');
+    assert.equal(driverBusy.data.alternativeSlot.stop, '2026-12-21T15:00:00+09:00');
+    assert.deepEqual(driverBusy.data.alternativeVehicles, []);
+
+    // Applying the server-suggested alternativeSlot succeeds in 1 tap!
+    const bookedAlt = await srv.req('/reservations', {
+      method: 'POST',
+      user: 1,
+      body: {
+        vehicle: carB,
+        start: driverBusy.data.alternativeSlot.start,
+        stop: driverBusy.data.alternativeSlot.stop,
+        project: 1,
+        destination: '강남',
+      },
+    });
+    assert.equal(bookedAlt.status, 200);
+
+    // User 2 tries carA from 09:00-11:00 -> 409 SLOT_TAKEN with driverName + alternativeSlot + alternativeVehicles
+    const slotTaken = await srv.req('/reservations', {
+      method: 'POST',
+      user: 2,
+      body: {
+        vehicle: carA,
+        start: '2026-12-21T09:00:00+09:00',
+        stop: '2026-12-21T11:00:00+09:00',
+        project: 1,
+        destination: '용인',
+      },
+    });
+    assert.equal(slotTaken.status, 409);
+    assert.equal(slotTaken.data.code, 'SLOT_TAKEN');
+    assert.ok(slotTaken.data.conflict.driverName);
+    assert.ok(slotTaken.data.alternativeVehicles.some((v) => v.id === carB));
+    // Nearest slot for user 2 on carA must skip 09-11 (carA busy) AND 11-13 (user 2 busy!) -> 13:00-15:00!
+    assert.equal(slotTaken.data.alternativeSlot.start, '2026-12-21T13:00:00+09:00');
+    assert.equal(slotTaken.data.alternativeSlot.stop, '2026-12-21T15:00:00+09:00');
+  } finally {
+    await srv.stop();
+  }
+});

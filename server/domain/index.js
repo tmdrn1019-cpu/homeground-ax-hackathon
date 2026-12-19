@@ -43,7 +43,14 @@ function requireNonEmptyString(value, fieldName) {
   return value.trim();
 }
 
-function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeReservationId = -1) {
+function findReservationAlternatives(
+  db,
+  vehicleId,
+  startIso,
+  stopIso,
+  excludeReservationId = -1,
+  driverId = null
+) {
   const durationMin = Math.max(30, diffMinutes(startIso, stopIso));
 
   // 1. Other active corporate vehicles free during [startIso, stopIso)
@@ -65,22 +72,35 @@ function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeRe
     )
     .all(vehicleId, stopIso, startIso);
 
-  // 2. Nearest free slot for the same vehicle on the same day or immediately after blocking slots
-  const sameVehicleBookings = db
-    .prepare(
-      `SELECT id, start, stop, driver
-       FROM reservations
-       WHERE vehicle = ?
-         AND cancelled = 0
-         AND id != ?
-         AND stop > ?
-       ORDER BY start ASC`
-    )
-    .all(vehicleId, excludeReservationId, startIso);
+  // 2. Nearest free slot where both the vehicle and (if given) the driver are free
+  const blockingBookings =
+    driverId !== null && driverId !== undefined
+      ? db
+          .prepare(
+            `SELECT id, start, stop, driver, vehicle
+             FROM reservations
+             WHERE (vehicle = ? OR driver = ?)
+               AND cancelled = 0
+               AND id != ?
+               AND stop > ?
+             ORDER BY start ASC`
+          )
+          .all(vehicleId, driverId, excludeReservationId, startIso)
+      : db
+          .prepare(
+            `SELECT id, start, stop, driver, vehicle
+             FROM reservations
+             WHERE vehicle = ?
+               AND cancelled = 0
+               AND id != ?
+               AND stop > ?
+             ORDER BY start ASC`
+          )
+          .all(vehicleId, excludeReservationId, startIso);
 
   let candidateStart = startIso;
   let candidateStop = addMinutesKst(candidateStart, durationMin);
-  for (const b of sameVehicleBookings) {
+  for (const b of blockingBookings) {
     if (b.start < candidateStop && b.stop > candidateStart) {
       candidateStart = b.stop;
       candidateStop = addMinutesKst(candidateStart, durationMin);
@@ -89,12 +109,15 @@ function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeRe
     }
   }
 
-  const conflict =
+  const rawConflict =
     db
       .prepare(
-        `SELECT r.id, r.start, r.stop, r.driver, u.name AS driver_name, u.dept AS driver_dept
+        `SELECT r.id, r.start, r.stop, r.driver, r.vehicle,
+                u.name AS driver_name, u.dept AS driver_dept,
+                v.plate AS vehicle_plate, v.model AS vehicle_model
          FROM reservations r
          JOIN users u ON u.id = r.driver
+         JOIN vehicles v ON v.id = r.vehicle
          WHERE r.vehicle = ?
            AND r.cancelled = 0
            AND r.id != ?
@@ -104,6 +127,10 @@ function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeRe
          LIMIT 1`
       )
       .get(vehicleId, excludeReservationId, stopIso, startIso) || null;
+
+  const conflict = rawConflict
+    ? { ...rawConflict, driverName: rawConflict.driver_name }
+    : null;
 
   return {
     conflict,
@@ -443,10 +470,38 @@ export function createRouter({ db, providers }) {
       assertCond(project, 404, 'PROJECT_NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
 
       const driverOverlap = db.prepare(
-        `SELECT id FROM reservations WHERE cancelled = 0 AND driver = ?
-         AND start < ? AND stop > ? AND id != ? LIMIT 1`
+        `SELECT r.id, r.start, r.stop, r.driver, r.vehicle,
+                u.name AS driver_name, u.dept AS driver_dept,
+                v.plate AS vehicle_plate, v.model AS vehicle_model
+         FROM reservations r
+         JOIN users u ON u.id = r.driver
+         JOIN vehicles v ON v.id = r.vehicle
+         WHERE r.cancelled = 0 AND r.driver = ?
+           AND r.start < ? AND r.stop > ? AND r.id != ?
+         ORDER BY r.start ASC
+         LIMIT 1`
       ).get(driverId, stopIso, startIso, reservationId ?? -1);
-      assertCond(!driverOverlap, 409, 'DRIVER_BUSY', '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.');
+      if (driverOverlap) {
+        const alternatives = findReservationAlternatives(
+          db,
+          vehicleId,
+          startIso,
+          stopIso,
+          reservationId ?? -1,
+          driverId
+        );
+        const conflict = { ...driverOverlap, driverName: driverOverlap.driver_name };
+        throw new AppError(409, 'DRIVER_BUSY', '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.', {
+          alternatives: {
+            conflict,
+            nearestSlot: alternatives.nearestSlot,
+            otherVehicles: [],
+          },
+          conflict,
+          alternativeSlot: alternatives.nearestSlot,
+          alternativeVehicles: [],
+        });
+      }
 
       const overlap = db
         .prepare(
@@ -461,7 +516,14 @@ export function createRouter({ db, providers }) {
         .get(vehicleId, stopIso, startIso, reservationId ?? -1);
 
       if (overlap) {
-        const alternatives = findReservationAlternatives(db, vehicleId, startIso, stopIso, reservationId ?? -1);
+        const alternatives = findReservationAlternatives(
+          db,
+          vehicleId,
+          startIso,
+          stopIso,
+          reservationId ?? -1,
+          driverId
+        );
         throw new AppError(409, 'SLOT_TAKEN', '선택한 시간대에 이미 다른 예약이 있습니다.', {
           alternatives,
           conflict: alternatives.conflict,

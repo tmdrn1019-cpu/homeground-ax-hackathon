@@ -102,8 +102,15 @@ export function conflictsFor(list, vehicle, start, stop, excludeId) {
   return activeReservations(list).filter((r) => r.vehicle === vehicle && r.id !== excludeId && overlaps(start, stop, r.start, r.stop));
 }
 
-// 같은 차량에서 같은 길이로 비는 가장 이른 시각 (요청 시작 이후, 30분 단위, 7일 안)
-export function nearestFreeSlot(list, vehicle, start, stop, excludeId) {
+export function driverConflictsFor(list, driverId, start, stop, excludeId) {
+  if (driverId == null) return [];
+  return activeReservations(list).filter(
+    (r) => Number(r.driver) === Number(driverId) && r.id !== excludeId && overlaps(start, stop, r.start, r.stop),
+  );
+}
+
+// 같은 차량(및 예약자)에서 같은 길이로 비는 가장 이른 시각 (요청 시작 이후, 30분 단위, 7일 안)
+export function nearestFreeSlot(list, vehicle, start, stop, excludeId, driverId = null) {
   const len = new Date(stop) - new Date(start);
   if (!(len > 0)) return null;
   const step = 30 * 60 * 1000;
@@ -111,7 +118,12 @@ export function nearestFreeSlot(list, vehicle, start, stop, excludeId) {
   for (let t = begin; t < begin + 7 * 864e5; t += step) {
     const a = new Date(t).toISOString();
     const z = new Date(t + len).toISOString();
-    if (!conflictsFor(list, vehicle, a, z, excludeId).length) return { start: a, stop: z };
+    if (
+      !conflictsFor(list, vehicle, a, z, excludeId).length &&
+      !driverConflictsFor(list, driverId, a, z, excludeId).length
+    ) {
+      return { start: a, stop: z };
+    }
   }
   return null;
 }

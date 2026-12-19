@@ -6,6 +6,7 @@ import {
   findSlotConflict,
   formatTimeHHMM,
   getDurationHours,
+  normalizeAlternativeSlot,
   parseNonNegativeInt,
   parsePositiveDecimal,
   splitKstIso,
@@ -52,6 +53,12 @@ function saveSession(patch) {
   } catch {
     // ignore storage restrictions
   }
+}
+
+function activeCorpVehicleId(corporateVehicles, preferredId) {
+  if (!Array.isArray(corporateVehicles) || corporateVehicles.length === 0) return null;
+  const matched = corporateVehicles.find((v) => Number(v.id) === Number(preferredId));
+  return matched ? matched.id : corporateVehicles[0].id;
 }
 
 function createEmptyTripDraft() {
@@ -124,6 +131,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
 
   // Vehicle & Personal registration state (S03, S04)
   const [selectedVehicleId, setSelectedVehicleId] = useState(1);
+  const [vehicleBusyNotice, setVehicleBusyNotice] = useState(null);
   const [personalForm, setPersonalForm] = useState({ plate: '', model: '' });
   const [personalError, setPersonalError] = useState('');
 
@@ -215,6 +223,8 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
   const uploadSeqRef = useRef(0);
   const submitLockRef = useRef(false);
   const toastTimerRef = useRef(null);
+  const reserveFormRef = useRef(reserveForm);
+  reserveFormRef.current = reserveForm;
 
   const showToast = useCallback((message) => {
     setToast(message);
@@ -316,7 +326,9 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
             safeVehicles.some((v) => v.id === prev.vehicleId) ? prev : { ...prev, vehicleId: firstVehId }
           );
           setReserveForm((prev) =>
-            safeVehicles.some((v) => v.id === prev.vehicleId) ? prev : { ...prev, vehicleId: firstVehId }
+            activeCorp.some((v) => Number(v.id) === Number(prev.vehicleId))
+              ? prev
+              : { ...prev, vehicleId: firstVehId }
           );
         }
 
@@ -580,49 +592,146 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     }
   }, [api, go, personalForm, recentProjectIds, showToast, trips]);
 
+  // Auto-refresh reservations whenever entering vehicle/reservation screens so concurrent bookings are always visible
+  useEffect(() => {
+    if (!['S03', 'S05', 'S06', 'S07', 'S08'].includes(screen)) return;
+    let alive = true;
+    api
+      .get('/reservations')
+      .then((latest) => {
+        if (alive && Array.isArray(latest)) {
+          setReservations(latest);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [api, screen]);
+
+  const evaluateReserveConflict = useCallback(
+    (nextForm, list = reservations) => {
+      const targetVehicleId = activeCorpVehicleId(corporateVehicles, nextForm.vehicleId);
+      const start = toKstIso(nextForm.date, nextForm.startTime);
+      const stop = toKstIso(nextForm.date, nextForm.stopTime);
+      if (!Date.parse(start) || !Date.parse(stop) || Date.parse(start) >= Date.parse(stop)) {
+        return {
+          kind: 'invalid_time',
+          message: '종료 시간은 시작 시간보다 뒤여야 합니다.',
+          alternativeSlot: null,
+          alternativeVehicles: [],
+        };
+      }
+      const duration = Math.max(1, Math.round(getDurationHours(start, stop)));
+      const preferFromHour = Number(String(nextForm.startTime || '09:00').slice(0, 2)) || 9;
+
+      const driverConflict = findSlotConflict(list, {
+        driver: actor?.id,
+        start,
+        stop,
+      });
+      if (driverConflict) {
+        const bookedCar = vehicleById(driverConflict.vehicle);
+        const carText = bookedCar ? ` (${bookedCar.shortModel || bookedCar.model})` : '';
+        return {
+          kind: 'driver',
+          message: `이미 ${formatTimeHHMM(driverConflict.start)}–${formatTimeHHMM(driverConflict.stop)}${carText} 예약이 있습니다. 다른 시간대를 선택해 주세요.`,
+          alternativeSlot: suggestAlternativeSlot(list, {
+            vehicle: targetVehicleId,
+            driver: actor?.id,
+            date: nextForm.date,
+            durationHours: duration,
+            preferFromHour,
+          }),
+          alternativeVehicles: [],
+        };
+      }
+
+      const conflict = findSlotConflict(list, {
+        vehicle: targetVehicleId,
+        start,
+        stop,
+      });
+      if (conflict) {
+        const conflictUser = userById(conflict.driver);
+        return {
+          kind: 'vehicle',
+          message: `${formatTimeHHMM(conflict.start)}부터 ${conflictUser?.name || '다른 직원'} 님의 예약과 겹칩니다.`,
+          alternativeSlot: suggestAlternativeSlot(list, {
+            vehicle: targetVehicleId,
+            driver: actor?.id,
+            date: nextForm.date,
+            durationHours: duration,
+            preferFromHour,
+          }),
+          alternativeVehicles: suggestAlternativeVehicles(corporateVehicles, list, {
+            start,
+            stop,
+            excludeVehicleId: targetVehicleId,
+          }),
+        };
+      }
+      return null;
+    },
+    [actor?.id, corporateVehicles, reservations, userById, vehicleById],
+  );
+
+  const updateReserveForm = useCallback(
+    (patch) => {
+      const prev = reserveFormRef.current;
+      const effectiveVehId = activeCorpVehicleId(corporateVehicles, prev.vehicleId);
+      const next = { ...prev, vehicleId: effectiveVehId, ...patch };
+      if (patch.startTime && !patch.stopTime) {
+        const sH = Number(String(patch.startTime).slice(0, 2));
+        const eH = Number(String(next.stopTime).slice(0, 2));
+        if (Number.isFinite(sH) && Number.isFinite(eH) && sH >= eH) {
+          next.stopTime = `${String(Math.min(21, sH + 2)).padStart(2, '0')}:00`;
+        }
+      }
+      reserveFormRef.current = next;
+      setReserveForm(next);
+      setReserveConflict(evaluateReserveConflict(next, reservations));
+      return next;
+    },
+    [corporateVehicles, evaluateReserveConflict, reservations],
+  );
+
   // S05 -> S06: Check slot and continue reservation
   const continueToReserveConfirm = useCallback(() => {
-    const start = toKstIso(reserveForm.date, reserveForm.startTime);
-    const stop = toKstIso(reserveForm.date, reserveForm.stopTime);
-    if (Date.parse(start) >= Date.parse(stop)) {
-      showToast('종료 시간은 시작 시간보다 뒤여야 합니다.');
+    const targetVehicleId = activeCorpVehicleId(corporateVehicles, reserveForm.vehicleId);
+    if (!targetVehicleId) {
+      showToast('예약 가능한 법인차량이 없습니다.');
       return;
     }
-    if (findSlotConflict(reservations, { driver: actor?.id, start, stop })) {
-      setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
-      showToast('이미 예약한 시간입니다.');
-      return;
+    const nextForm =
+      Number(reserveForm.vehicleId) === Number(targetVehicleId)
+        ? reserveForm
+        : { ...reserveForm, vehicleId: targetVehicleId };
+    if (nextForm !== reserveForm) {
+      setReserveForm(nextForm);
     }
-    const conflict = findSlotConflict(reservations, {
-      vehicle: reserveForm.vehicleId,
-      start,
-      stop,
-    });
+    const conflict = evaluateReserveConflict(nextForm, reservations);
     if (conflict) {
-      const conflictUser = userById(conflict.driver);
-      const duration = Math.max(1, Math.round(getDurationHours(start, stop)));
-      setReserveConflict({
-        message: `${formatTimeHHMM(conflict.start)}부터 ${conflictUser?.name || '다른 직원'} 님이 예약했습니다.`,
-        alternativeSlot: suggestAlternativeSlot(reservations, {
-          vehicle: reserveForm.vehicleId,
-          date: reserveForm.date,
-          durationHours: duration,
-        }),
-        alternativeVehicles: suggestAlternativeVehicles(corporateVehicles, reservations, {
-          start,
-          stop,
-          excludeVehicleId: reserveForm.vehicleId,
-        }),
-      });
+      setReserveConflict(conflict);
+      if (conflict.kind === 'invalid_time') {
+        showToast(conflict.message);
+      } else if (conflict.kind === 'driver') {
+        showToast('이미 예약한 시간입니다. 아래 빈 시간을 선택해 주세요.');
+      }
       return;
     }
     setReserveConflict(null);
     go('S06');
-  }, [actor?.id, corporateVehicles, go, reservations, reserveForm, showToast, userById]);
+  }, [corporateVehicles, evaluateReserveConflict, go, reservations, reserveForm, showToast]);
 
   // S06: Confirm Reservation (POST /reservations)
   const submitReservation = useCallback(async () => {
     if (submitLockRef.current) return;
+    const targetVehicleId = activeCorpVehicleId(corporateVehicles, reserveForm.vehicleId);
+    if (!targetVehicleId) {
+      showToast('예약 가능한 법인차량이 없습니다.');
+      return;
+    }
     const destination = reserveForm.destination.trim();
     if (!destination) {
       showToast('목적지를 입력해 주세요.');
@@ -642,7 +751,7 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     setBusy(true);
     try {
       const res = await api.post('/reservations', {
-        vehicle: Number(reserveForm.vehicleId),
+        vehicle: Number(targetVehicleId),
         start,
         stop,
         project: Number(reserveForm.projectId),
@@ -656,26 +765,79 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       showToast('예약이 확정되었습니다.');
       go('S07');
     } catch (err) {
-      if (err?.code === 'DRIVER_BUSY') {
-        setReserveConflict({ message: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.' });
-        go('S05');
-        showToast('이미 예약한 시간입니다.');
-      } else if (err?.status === 409) {
-        const conflictName = err.conflict?.driverName || '다른 직원';
-        const conflictStart = err.conflict?.start ? formatTimeHHMM(err.conflict.start) : reserveForm.startTime;
-        setReserveConflict({
-          message: `${conflictStart}부터 ${conflictName} 님의 예약과 겹칩니다. 입력한 목적지·프로젝트는 유지됩니다.`,
-          alternativeSlot: err.alternativeSlot || null,
-          alternativeVehicles: err.alternativeVehicles || [],
-        });
+      if (err?.status === 409) {
+        const latest = await api.get('/reservations').catch(() => reservations);
+        const freshList = Array.isArray(latest) ? latest : reservations;
+        setReservations(freshList);
+
+        const payload = err?.data || err || {};
+        const errCode = err?.code || payload.code || err?.detail;
+        const duration = Math.max(1, Math.round(getDurationHours(start, stop)));
+        const preferFromHour = Number(String(reserveForm.startTime || '09:00').slice(0, 2)) || 9;
+        const serverAltSlot = normalizeAlternativeSlot(
+          payload.alternativeSlot || payload.alternatives?.nearestSlot || err?.alternativeSlot,
+          reserveForm.date,
+        );
+        const fallbackAltSlot =
+          serverAltSlot ||
+          suggestAlternativeSlot(freshList, {
+            vehicle: targetVehicleId,
+            driver: actor?.id,
+            date: reserveForm.date,
+            durationHours: duration,
+            preferFromHour,
+          });
+
+        if (errCode === 'DRIVER_BUSY') {
+          const conflictInfo = payload.conflict || err?.conflict || null;
+          const timeHint = conflictInfo?.start
+            ? `${formatTimeHHMM(conflictInfo.start)}–${formatTimeHHMM(conflictInfo.stop)} `
+            : '';
+          setReserveConflict({
+            kind: 'driver',
+            message: `이미 ${timeHint}예약이 있습니다. 입력한 목적지·프로젝트는 유지되니 다른 시간대를 선택해 주세요.`,
+            alternativeSlot: fallbackAltSlot,
+            alternativeVehicles: [],
+          });
+          showToast('이미 예약한 시간입니다. 아래 대안 시간을 선택해 주세요.');
+        } else {
+          const conflictInfo = payload.conflict || err?.conflict || null;
+          const conflictName =
+            conflictInfo?.driverName ||
+            conflictInfo?.driver_name ||
+            userById(conflictInfo?.driver)?.name ||
+            '다른 직원';
+          const conflictStart = conflictInfo?.start
+            ? formatTimeHHMM(conflictInfo.start)
+            : reserveForm.startTime;
+          const serverAltVehicles =
+            payload.alternativeVehicles ||
+            payload.alternatives?.otherVehicles ||
+            err?.alternativeVehicles;
+          const fallbackAltVehicles =
+            Array.isArray(serverAltVehicles) && serverAltVehicles.length > 0
+              ? serverAltVehicles
+              : suggestAlternativeVehicles(corporateVehicles, freshList, {
+                  start,
+                  stop,
+                  excludeVehicleId: targetVehicleId,
+                });
+          setReserveConflict({
+            kind: 'vehicle',
+            message: `${conflictStart}부터 ${conflictName} 님의 예약과 겹칩니다. 입력한 목적지·프로젝트는 유지됩니다.`,
+            alternativeSlot: fallbackAltSlot,
+            alternativeVehicles: fallbackAltVehicles,
+          });
+          showToast('선택한 시간대에 다른 예약이 있습니다. 대안을 선택해 주세요.');
+        }
       } else {
-        showToast('예약 등록 중 오류가 발생했습니다.');
+        showToast(err?.userMessage || '예약 등록 중 오류가 발생했습니다.');
       }
     } finally {
       setBusy(false);
       submitLockRef.current = false;
     }
-  }, [api, go, reserveForm, showToast]);
+  }, [actor?.id, api, corporateVehicles, go, reservations, reserveForm, showToast, userById]);
 
   // S07 -> S08: Open Reservation Edit
   const openEditReservation = useCallback(
@@ -698,15 +860,36 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
 
   // S08: Check conflict live or submit change (PUT /reservations/{id})
   const checkEditConflict = useCallback(
-    (formVal) => {
-      const target = reservations.find((r) => Number(r.id) === Number(formVal.id));
+    (formVal, list = reservations) => {
+      const target = list.find((r) => Number(r.id) === Number(formVal.id));
       if (!target) return null;
       const start = toKstIso(formVal.date, formVal.startTime);
       const stop = toKstIso(formVal.date, formVal.stopTime);
-      if (findSlotConflict(reservations, { driver: target.driver, start, stop, excludeId: target.id })) {
-        return { message: '이미 예약한 시간입니다. 기존 예약은 유지됩니다.' };
+      const dur = Math.max(1, Math.round(getDurationHours(start, stop)));
+      const preferFromHour = Number(String(formVal.startTime || '09:00').slice(0, 2)) || 9;
+
+      const driverConflict = findSlotConflict(list, {
+        driver: target.driver,
+        start,
+        stop,
+        excludeId: target.id,
+      });
+      if (driverConflict) {
+        return {
+          kind: 'driver',
+          message: `이미 ${formatTimeHHMM(driverConflict.start)}–${formatTimeHHMM(driverConflict.stop)} 예약이 있습니다. 기존 예약은 유지됩니다.`,
+          alternativeSlot: suggestAlternativeSlot(list, {
+            vehicle: target.vehicle,
+            driver: target.driver,
+            date: formVal.date,
+            durationHours: dur,
+            excludeId: target.id,
+            preferFromHour,
+            skipStart: target.start,
+          }),
+        };
       }
-      const conflict = findSlotConflict(reservations, {
+      const conflict = findSlotConflict(list, {
         vehicle: target.vehicle,
         start,
         stop,
@@ -714,15 +897,16 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
       });
       if (!conflict) return null;
       const conflictUser = userById(conflict.driver);
-      const dur = Math.max(1, Math.round(getDurationHours(start, stop)));
       return {
+        kind: 'vehicle',
         message: `${Number(formatTimeHHMM(conflict.start).slice(0, 2))}시부터 ${conflictUser?.name || '다른 직원'} 님이 예약했습니다. 기존 예약은 유지됩니다.`,
-        alternativeSlot: suggestAlternativeSlot(reservations, {
+        alternativeSlot: suggestAlternativeSlot(list, {
           vehicle: target.vehicle,
+          driver: target.driver,
           date: formVal.date,
           durationHours: dur,
           excludeId: target.id,
-          preferFromHour: Number(formVal.startTime.slice(0, 2)) || 9,
+          preferFromHour,
           skipStart: target.start,
         }),
       };
@@ -745,10 +929,11 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     async (overrideSlot = null) => {
       const target = reservations.find((r) => Number(r.id) === Number(editReserveForm.id));
       if (!target) return;
+      const targetDate = overrideSlot?.date || editReserveForm.date;
       const startTime = overrideSlot ? overrideSlot.startHour : editReserveForm.startTime;
       const stopTime = overrideSlot ? overrideSlot.stopHour : editReserveForm.stopTime;
-      const start = toKstIso(editReserveForm.date, startTime);
-      const stop = toKstIso(editReserveForm.date, stopTime);
+      const start = toKstIso(targetDate, startTime);
+      const stop = toKstIso(targetDate, stopTime);
       if (Date.parse(start) >= Date.parse(stop)) {
         showToast('종료 시간이 시작 시간보다 빨라 변경할 수 없습니다.');
         return;
@@ -769,20 +954,54 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
         go('S07');
       } catch (err) {
         if (err?.status === 409) {
-          const conflictName = err.conflict?.driverName || '다른 직원';
-          const hr = err.conflict?.start ? Number(formatTimeHHMM(err.conflict.start).slice(0, 2)) : 12;
-          setEditReserveConflict({
-            message: `${hr}시부터 ${conflictName} 님이 예약했습니다. 기존 예약은 유지됩니다.`,
-            alternativeSlot: err.alternativeSlot || checkEditConflict(editReserveForm)?.alternativeSlot || null,
-          });
+          const latest = await api.get('/reservations').catch(() => reservations);
+          const freshList = Array.isArray(latest) ? latest : reservations;
+          setReservations(freshList);
+
+          const payload = err?.data || err || {};
+          const errCode = err?.code || payload.code || err?.detail;
+          if (errCode === 'IN_USE') {
+            showToast('이미 운행이 시작된 예약은 변경할 수 없습니다.');
+            go('S07');
+            return;
+          }
+          const serverAlt = normalizeAlternativeSlot(
+            payload.alternativeSlot || payload.alternatives?.nearestSlot || err?.alternativeSlot,
+            targetDate,
+          );
+          const fallbackAlt =
+            serverAlt || checkEditConflict({ ...editReserveForm, date: targetDate }, freshList)?.alternativeSlot || null;
+
+          if (errCode === 'DRIVER_BUSY') {
+            setEditReserveConflict({
+              kind: 'driver',
+              message: '이미 예약한 시간과 겹칩니다. 기존 예약은 유지됩니다.',
+              alternativeSlot: fallbackAlt,
+            });
+          } else {
+            const conflictInfo = payload.conflict || err?.conflict || null;
+            const conflictName =
+              conflictInfo?.driverName ||
+              conflictInfo?.driver_name ||
+              userById(conflictInfo?.driver)?.name ||
+              '다른 직원';
+            const hr = conflictInfo?.start
+              ? Number(formatTimeHHMM(conflictInfo.start).slice(0, 2))
+              : Number(String(startTime).slice(0, 2));
+            setEditReserveConflict({
+              kind: 'vehicle',
+              message: `${hr}시부터 ${conflictName} 님이 예약했습니다. 기존 예약은 유지됩니다.`,
+              alternativeSlot: fallbackAlt,
+            });
+          }
         } else {
-          showToast('예약 변경에 실패했습니다.');
+          showToast(err?.userMessage || '예약 변경에 실패했습니다.');
         }
       } finally {
         setBusy(false);
       }
     },
-    [api, checkEditConflict, editReserveForm, go, reservations, showToast],
+    [api, checkEditConflict, editReserveForm, go, reservations, showToast, userById],
   );
 
   // S09 -> S54: Cancel Reservation
@@ -1641,6 +1860,10 @@ export function useMobileController({ api: externalApi, actor: externalActor, na
     confirmCancelReservation,
     cancelledReservation,
     startFromReservation,
+    evaluateReserveConflict,
+    updateReserveForm,
+    vehicleBusyNotice,
+    setVehicleBusyNotice,
 
     projects,
     recentProjectIds,

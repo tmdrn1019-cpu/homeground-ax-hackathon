@@ -26,6 +26,7 @@ export default function Timeline({
   userMap,
   onSelectFreeSlot,
   onSelectReservation,
+  onSelectVehicle,
   selectedId,
   selectedVehicleId,
   footer,
@@ -147,6 +148,7 @@ export default function Timeline({
                   selectedId={selectedId}
                   onSelectFreeSlot={onSelectFreeSlot}
                   onSelectReservation={onSelectReservation}
+                  onSelectVehicle={onSelectVehicle}
                 />
               ))}
             </div>
@@ -171,21 +173,26 @@ export default function Timeline({
   );
 }
 
-function TimelineRow({ vehicle, highlighted, day, reservations, actor, userMap, selectedId, onSelectFreeSlot, onSelectReservation }) {
+function TimelineRow({ vehicle, highlighted, day, reservations, actor, userMap, selectedId, onSelectFreeSlot, onSelectReservation, onSelectVehicle }) {
   const rowBg = highlighted ? 'rgba(211, 232, 255, 0.45)' : undefined;
   return (
     <>
-      <div
+      <button
+        type="button"
         className="dk-tl-car"
-        title={`${vehicle.model} · ${vehicle.plate}`}
+        title={`${vehicle.model} · ${vehicle.plate} 선택`}
+        onClick={() => onSelectVehicle?.(vehicle)}
         style={{
+          border: 0,
+          textAlign: 'left',
+          cursor: onSelectVehicle ? 'pointer' : 'default',
           background: highlighted ? 'rgba(219, 234, 254, 0.95)' : undefined,
           color: highlighted ? 'var(--primary)' : undefined,
           fontWeight: highlighted ? 700 : 600,
         }}
       >
         {vehicle.model} {vehicle.plate}
-      </div>
+      </button>
       {TIMELINE_HOURS.map((h) => {
         const r = slotReservation(reservations, vehicle.id, day, h);
         if (!r) {

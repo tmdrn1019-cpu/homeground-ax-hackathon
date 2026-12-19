@@ -202,12 +202,32 @@ export function ScreenS03({ c }) {
     c.setSelectedVehicleId(id);
     c.setReserveForm(prev => ({ ...prev, vehicleId: id }));
     c.setReserveConflict(null);
+    c.setVehicleBusyNotice(null);
   }
   const selectedCar = c.vehicleById(c.selectedVehicleId) || reservedVehicle;
   const selectedShort = selectedCar?.shortModel || selectedCar?.model?.split(' ').slice(-1)[0] || '차량';
 
   const nowStart = myRes?.start || '2026-12-19T10:00:00+09:00';
   const nowStop = myRes?.stop || '2026-12-19T11:00:00+09:00';
+
+  function handleBusyVehicleClick(v, busyBooking) {
+    const driverName = c.userById(busyBooking.driver)?.name || '다른 직원';
+    const altFree = c.corporateVehicles.find(
+      (other) =>
+        other.id !== v.id &&
+        !findSlotConflict(c.reservations, {
+          vehicle: other.id,
+          start: nowStart,
+          stop: nowStop,
+          excludeId: myRes?.id,
+        }),
+    );
+    c.setVehicleBusyNotice({
+      vehicle: v,
+      message: `${v.shortModel || v.model} (${v.plate})은 ${formatTimeHHMM(busyBooking.start)}–${formatTimeHHMM(busyBooking.stop)}에 ${driverName} 님이 예약 중입니다.`,
+      alternativeVehicle: altFree || null,
+    });
+  }
 
   return {
     content: (
@@ -261,6 +281,39 @@ export function ScreenS03({ c }) {
             </>
           )}
 
+          {c.vehicleBusyNotice && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <WarningBanner tone="warn">{c.vehicleBusyNotice.message}</WarningBanner>
+              <div className="m-btn-row">
+                {c.vehicleBusyNotice.alternativeVehicle && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn--secondary"
+                    onClick={() => selectCar(c.vehicleBusyNotice.alternativeVehicle.id)}
+                  >
+                    {c.vehicleBusyNotice.alternativeVehicle.shortModel || c.vehicleBusyNotice.alternativeVehicle.model} 선택
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="m-btn m-btn--secondary"
+                  onClick={() => {
+                    const nextForm = {
+                      ...c.reserveForm,
+                      vehicleId: c.vehicleBusyNotice.vehicle.id,
+                    };
+                    c.setReserveForm(nextForm);
+                    c.setReserveConflict(c.evaluateReserveConflict(nextForm));
+                    c.setVehicleBusyNotice(null);
+                    c.go('S05');
+                  }}
+                >
+                  빈 시간 예약하기
+                </button>
+              </div>
+            </div>
+          )}
+
           {c.corporateVehicles.filter(v => v.id !== reservedVehicle?.id).map((v, idx) => {
             const busyByOther = findSlotConflict(c.reservations, {
               vehicle: v.id,
@@ -275,11 +328,11 @@ export function ScreenS03({ c }) {
                   key={v.id}
                   vehicle={v}
                   muted={!isSelected}
-                  selected={isSelected}
-                  disabled={Boolean(busyByOther)}
+                  selected={isSelected && !busyByOther}
                   badge={busyByOther ? '예약 중' : isSelected ? '선택됨' : '예약 가능'}
                   onClick={() => {
-                    if (!busyByOther) selectCar(v.id);
+                    if (busyByOther) handleBusyVehicleClick(v, busyByOther);
+                    else selectCar(v.id);
                   }}
                 />
               );
@@ -289,9 +342,13 @@ export function ScreenS03({ c }) {
                 key={v.id}
                 icon={<DocIcon size={17} />}
                 label={`${v.shortModel || v.model} · ${v.plate}`}
-                pill={isSelected ? '선택됨' : undefined}
-                value={isSelected ? undefined : busyByOther ? '예약 중' : '예약 가능'}
-                onClick={busyByOther ? undefined : () => selectCar(v.id)}
+                pill={busyByOther ? '예약 중' : isSelected ? '선택됨' : undefined}
+                pillTone={busyByOther ? 'warn' : 'info'}
+                value={!busyByOther && !isSelected ? '예약 가능' : undefined}
+                onClick={() => {
+                  if (busyByOther) handleBusyVehicleClick(v, busyByOther);
+                  else selectCar(v.id);
+                }}
               />
             );
           })}

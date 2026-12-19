@@ -9,9 +9,11 @@ import {
   TIME_OPTIONS,
   computeConflictInfo,
   formatConflictMessage,
+  formatDriverConflictMessage,
   formatDuration,
   formatTimeOnlyRange,
   toFormParts,
+  toKstIso,
   validateReservationForm,
 } from './logic.mjs';
 
@@ -53,21 +55,25 @@ export default function ReservationForm({
     setServerError(null);
   }, [form.driver, form.vehicle, form.startDate, form.startTime, form.stopDate, form.stopTime, editing?.id]);
 
+  useEffect(() => {
+    if (!form.vehicle && corporateList.length > 0) {
+      setForm((prev) => (prev.vehicle ? prev : { ...prev, vehicle: corporateList[0].id }));
+    }
+  }, [corporateList, form.vehicle, setForm]);
+
+  const driverId = isAdmin ? form.driver : actor?.id;
   const liveConflict = useMemo(
     () => computeConflictInfo(reservations, corporateList, {
       vehicleId: form.vehicle ? Number(form.vehicle) : null,
+      driverId: driverId ? Number(driverId) : null,
       startIso: validation.startIso,
       stopIso: validation.stopIso,
       excludeId: editing?.id ?? null,
     }),
-    [reservations, corporateList, form.vehicle, validation.startIso, validation.stopIso, editing?.id],
+    [reservations, corporateList, form.vehicle, driverId, validation.startIso, validation.stopIso, editing?.id],
   );
 
-  const driverId = isAdmin ? form.driver : actor?.id;
-  const driverBusy = reservations.some(r => !r.cancelled && r.id !== editing?.id &&
-    Number(r.driver) === Number(driverId) && Date.parse(r.start) < Date.parse(validation.stopIso) &&
-    Date.parse(r.stop) > Date.parse(validation.startIso));
-  const activeConflict = driverBusy ? { conflicts: [], altVehicles: [], nearestSlot: null } : serverConflict || (liveConflict.conflicts.length > 0 ? liveConflict : null);
+  const activeConflict = serverConflict || (liveConflict.kind ? liveConflict : null);
 
   function updateField(patch) {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -100,18 +106,34 @@ export default function ReservationForm({
       toast(editing ? '예약을 변경했습니다.' : '예약을 등록했습니다.', 'success');
       await onSaved?.(res, nextForm);
     } catch (e) {
-      if (e.status === 409 && e.detail === 'SLOT_TAKEN') {
+      const errCode = e?.code || e?.detail;
+      if (e.status === 409 && (errCode === 'SLOT_TAKEN' || errCode === 'DRIVER_BUSY')) {
         const fresh = (await onReloadReservations?.()) || reservations;
         const info = computeConflictInfo(fresh, corporateList, {
           vehicleId: Number(nextForm.vehicle),
+          driverId: payload.driver ?? actor?.id ?? null,
           startIso: v.startIso,
           stopIso: v.stopIso,
           excludeId: editing?.id ?? null,
         });
+        const serverSlotRaw = e?.data?.alternativeSlot || e?.data?.alternatives?.nearestSlot || null;
+        const serverSlot = serverSlotRaw?.start && serverSlotRaw?.stop
+          ? { start: toKstIso(serverSlotRaw.start), stop: toKstIso(serverSlotRaw.stop) }
+          : null;
+        const serverAltVehicles = Array.isArray(e?.data?.alternativeVehicles)
+          ? e.data.alternativeVehicles
+          : Array.isArray(e?.data?.alternatives?.otherVehicles)
+            ? e.data.alternatives.otherVehicles
+            : [];
+        const resolvedKind = info.kind || (errCode === 'DRIVER_BUSY' ? 'driver' : 'vehicle');
         setServerConflict({
+          kind: resolvedKind,
+          driverConflicts: info.driverConflicts,
           conflicts: info.conflicts,
-          nearestSlot: info.nearestSlot,
-          altVehicles: info.altVehicles,
+          nearestSlot: info.nearestSlot || serverSlot,
+          altVehicles: resolvedKind === 'driver'
+            ? []
+            : (info.altVehicles.length > 0 ? info.altVehicles : serverAltVehicles),
           fromServer: true,
         });
       } else {
@@ -274,9 +296,11 @@ export default function ReservationForm({
     </span>
   ) : null;
 
-  const conflictMessage = driverBusy ? "이미 예약한 시간입니다. 다른 시간대를 선택해 주세요." : activeConflict
-    ? `${formatConflictMessage(activeConflict.conflicts, userMap, validation.startIso)}${editing ? ' 기존 예약은 유지됩니다.' : ''}`
-    : '';
+  const conflictMessage = activeConflict?.kind === 'driver'
+    ? `${formatDriverConflictMessage(activeConflict.driverConflicts, vehicleMap, validation.startIso)}${editing ? ' 기존 예약은 유지됩니다.' : ''}`
+    : activeConflict
+      ? `${formatConflictMessage(activeConflict.conflicts, userMap, validation.startIso)}${editing ? ' 기존 예약은 유지됩니다.' : ''}`
+      : '';
 
   const alternativeButtons = activeConflict && (activeConflict.nearestSlot || activeConflict.altVehicles.length > 0) ? (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

@@ -1,5 +1,5 @@
 // 예약(S28~S30, S36~S37)과 법인차량(S38) 화면의 순수 계산 모듈.
-import { activeReservations, conflictsFor, freeVehicles, nearestFreeSlot, overlaps } from '../../lib/model.mjs';
+import { activeReservations, conflictsFor, driverConflictsFor, freeVehicles, nearestFreeSlot, overlaps } from '../../lib/model.mjs';
 import { dayKey, fmtDate, fmtTime, hoursBetween, kstParts, toIso } from '../../lib/format.mjs';
 
 export const TIMELINE_HOURS = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
@@ -107,6 +107,19 @@ export function formatConflictMessage(conflicts, userMap, requestStartIso = null
   return `${startLabel}부터 ${name} 님의 예약과 겹칩니다.${extra}`;
 }
 
+export function formatDriverConflictMessage(driverConflicts, vehicleMap, requestStartIso = null) {
+  if (!driverConflicts || !driverConflicts.length) {
+    return '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.';
+  }
+  const sorted = driverConflicts.slice().sort((a, b) => new Date(a.start) - new Date(b.start));
+  const first = sorted[0];
+  const car = vehicleMap?.get?.(first.vehicle);
+  const carLabel = car ? ` (${car.model} · ${car.plate})` : '';
+  const baseDay = requestStartIso ? dayKey(requestStartIso) : dayKey(first.start);
+  const startLabel = formatHourLabel(first.start, baseDay);
+  return `이미 ${startLabel}부터 내 예약${carLabel}이 있습니다. 다른 시간대를 선택해 주세요.`;
+}
+
 export function toFormParts(iso) {
   const p = kstParts(iso);
   if (!p) return { date: '', time: '' };
@@ -163,21 +176,33 @@ export function validateReservationForm(form, { requireDriver = false } = {}) {
   return { valid, missing, fieldErrors, timeError, hours, startIso, stopIso };
 }
 
-export function computeConflictInfo(reservations, vehicles, { vehicleId, startIso, stopIso, excludeId = null }) {
+export function computeConflictInfo(
+  reservations,
+  vehicles,
+  { vehicleId, driverId = null, startIso, stopIso, excludeId = null },
+) {
   if (!vehicleId || !startIso || !stopIso) {
-    return { conflicts: [], nearestSlot: null, altVehicles: [] };
+    return { kind: null, driverConflicts: [], conflicts: [], nearestSlot: null, altVehicles: [] };
   }
   if (new Date(startIso) >= new Date(stopIso)) {
-    return { conflicts: [], nearestSlot: null, altVehicles: [] };
+    return { kind: null, driverConflicts: [], conflicts: [], nearestSlot: null, altVehicles: [] };
+  }
+  const driverConflicts = driverId != null
+    ? driverConflictsFor(reservations, driverId, startIso, stopIso, excludeId)
+    : [];
+  if (driverConflicts.length > 0) {
+    const rawSlot = nearestFreeSlot(reservations, vehicleId, startIso, stopIso, excludeId, driverId);
+    const nearestSlot = rawSlot ? { start: toKstIso(rawSlot.start), stop: toKstIso(rawSlot.stop) } : null;
+    return { kind: 'driver', driverConflicts, conflicts: [], nearestSlot, altVehicles: [] };
   }
   const conflicts = conflictsFor(reservations, vehicleId, startIso, stopIso, excludeId);
   if (!conflicts.length) {
-    return { conflicts: [], nearestSlot: null, altVehicles: [] };
+    return { kind: null, driverConflicts: [], conflicts: [], nearestSlot: null, altVehicles: [] };
   }
-  const rawSlot = nearestFreeSlot(reservations, vehicleId, startIso, stopIso, excludeId);
+  const rawSlot = nearestFreeSlot(reservations, vehicleId, startIso, stopIso, excludeId, driverId);
   const nearestSlot = rawSlot ? { start: toKstIso(rawSlot.start), stop: toKstIso(rawSlot.stop) } : null;
   const altVehicles = freeVehicles(reservations, vehicles, startIso, stopIso, vehicleId);
-  return { conflicts, nearestSlot, altVehicles };
+  return { kind: 'vehicle', driverConflicts: [], conflicts, nearestSlot, altVehicles };
 }
 
 export function reservationStatus(r, nowIso) {
