@@ -146,9 +146,9 @@ test('Corporate vehicle Excel export & 28-row pagination (Scenario 13)', async (
     const sh = wb.getWorksheet('Sheet1');
     assert.ok(sh);
     assert.equal(sh.getCell('A1').value, '업무용 차량 운행기록부 (12가 3456 / 카니발)');
-    assert.equal(sh.getCell('A5').value, '2026-12-01');
+    assert.equal(sh.getCell('A5').value, '12/1');
     assert.equal(sh.getCell('B5').value, '09:00');
-    assert.equal(sh.getCell('C5').value, '2026-12-01');
+    assert.equal(sh.getCell('C5').value, '12/1');
     assert.equal(sh.getCell('D5').value, '11:30');
     assert.equal(sh.getCell('E5').value, '개발팀');
     assert.equal(sh.getCell('F5').value, '데모A');
@@ -156,7 +156,7 @@ test('Corporate vehicle Excel export & 28-row pagination (Scenario 13)', async (
     assert.equal(sh.getCell('H5').value, 25214);
     assert.equal(sh.getCell('I5').value, 128);
     assert.equal(sh.getCell('J5').value, '판교');
-    assert.equal(sh.getCell('K5').value, '20 L / 32000원');
+    assert.equal(sh.getCell('K5').value, '20 / 32,000');
     assert.equal(sh.getCell('L5').value, '법인');
 
     // Insert 27 more checked corporate trips (total 28 > 27 rows/sheet) to verify multi-sheet split
@@ -219,5 +219,30 @@ test('Personal Excel export 72-row pagination across 2 sheets', async () => {
     assert.equal(dataSheets[1].getCell('I10').value, 10); // 72nd row on page 2 (row 10)
   } finally {
     await srv.stop();
+  }
+});
+
+test('Official personal template: 5 rows and 2 pages stay valid for Excel', async (t) => {
+  const { generatePersonalWorkbook, locateTemplatePath } = await import('../server/finance/excel.js');
+  if (!locateTemplatePath('personal')) return t.skip('official template not present');
+  const base = { driver: 1, driver_name: '데모A', driver_dept: '개발팀', expense_rate: 190, origin: '본사', destination: '판교', km: 10 };
+  const rows = Array.from({ length: 75 }, (_, i) => ({ ...base, start: `2026-12-${String((i % 28) + 1).padStart(2, '0')}T09:00:00+09:00` }));
+  for (const n of [5, 75]) {
+    const { buffer } = await generatePersonalWorkbook(rows.slice(0, n));
+    const zip = await JSZip.loadAsync(buffer);
+    for (const p of Object.keys(zip.files).filter((f) => /^xl\/worksheets\/sheet\d+\.xml$/.test(f))) {
+      const xml = await zip.file(p).async('string');
+      const root = xml.match(/<worksheet\b[^>]*>/)[0];
+      // every prefix used on elements/attributes must be declared somewhere in the part
+      for (const prefix of new Set([...xml.matchAll(/[<\s](\w+):\w+[\s=>]/g)].map((m) => m[1]))) {
+        if (prefix === 'xmlns') continue;
+        assert.ok(xml.includes(`xmlns:${prefix}=`), `${p}: prefix ${prefix} undeclared (root ${root.slice(0, 80)})`);
+      }
+    }
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(buffer);
+    const sh = wb.worksheets[0];
+    assert.ok(sh.getCell('A10').value instanceof Date);
+    assert.match(sh.getCell('B12').value.formula, /TEXT\(A12/);
   }
 });

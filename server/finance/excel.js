@@ -16,6 +16,16 @@ function weekdayKo(dateStr) {
   return Number.isFinite(d.getTime()) ? WEEKDAYS_KO[d.getUTCDay()] : '';
 }
 
+// Template sample writes "1/14": a full ISO date wraps in the narrow date columns.
+function shortDate(dateStr) {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(dateStr || '');
+  return m ? `${Number(m[1])}/${Number(m[2])}` : safeText(dateStr);
+}
+
+function fuelLabel(liters, amount) {
+  return `${liters} / ${Number(amount ?? 0).toLocaleString('en-US')}`;
+}
+
 function safeText(val) {
   if (val === null || val === undefined) return '';
   return String(val);
@@ -243,6 +253,9 @@ async function restoreX14Validations(templatePath, outBuffer) {
     if (!srcSheetXml) return outBuffer;
     const extMatch = srcSheetXml.match(/<extLst[\s\S]*?<\/extLst>/);
     if (!extMatch) return outBuffer;
+    // The x14 block uses prefixes (x14, xm, xr...) declared only on the template's root; copy them or Excel rejects the file.
+    const srcRoot = srcSheetXml.match(/<worksheet\b[^>]*>/)?.[0] ?? '';
+    const srcNs = [...srcRoot.matchAll(/xmlns:(\w+)="[^"]*"/g)];
 
     const outZip = await JSZip.loadAsync(outBuffer);
     const sheetPaths = Object.keys(outZip.files)
@@ -253,7 +266,25 @@ async function restoreX14Validations(templatePath, outBuffer) {
       const xml = await outZip.file(p).async('string');
       // Only attach x14 validations to expense data sheets (skip hidden '목록' list sheet)
       if (!xml.includes('<extLst') && (xml.includes('$R$6') || xml.includes('SUM(J'))) {
-        outZip.file(p, xml.replace('</worksheet>', `${extMatch[0]}</worksheet>`));
+        const fixed = xml.replace(/<worksheet\b[^>]*>/, (root) => {
+          let r = root;
+          const added = [];
+          for (const [decl, prefix] of srcNs) {
+            if (!r.includes(`xmlns:${prefix}=`)) {
+              r = r.replace(/>$/, ` ${decl}>`);
+              added.push(prefix);
+            }
+          }
+          // Mark new prefixes ignorable so older readers skip them, as the template does.
+          const ignorable = added.filter((pfx) => pfx !== 'r' && pfx !== 'mc');
+          if (ignorable.length) {
+            r = r.includes('mc:Ignorable="')
+              ? r.replace(/mc:Ignorable="([^"]*)"/, (_, v) => `mc:Ignorable="${[...new Set([...v.split(/\s+/).filter(Boolean), ...ignorable])].join(' ')}"`)
+              : r;
+          }
+          return r;
+        });
+        outZip.file(p, fixed.replace('</worksheet>', `${extMatch[0]}</worksheet>`));
         modified = true;
       }
     }
@@ -326,17 +357,17 @@ export async function generateCorporateWorkbook(rows, options = {}) {
       const rowNum = 5 + rowIdx;
       const fuelText =
         r.fuel_liters !== null && r.fuel_liters !== undefined
-          ? `${r.fuel_liters} L / ${r.fuel_amount ?? 0}원`
+          ? fuelLabel(r.fuel_liters, r.fuel_amount)
           : r.details?.liters
-            ? `${r.details.liters} L / ${r.details.amount ?? 0}원`
+            ? fuelLabel(r.details.liters, r.details.amount)
             : '';
       const rawCard = r.fuel_card || r.details?.card || '';
       const cardText = rawCard === 'corporate' ? '법인' : rawCard === 'personal' ? '개인' : '';
 
       const values = [
-        kstDatePart(r.start),
+        shortDate(kstDatePart(r.start)),
         kstTimePart(r.start),
-        kstDatePart(r.stop),
+        shortDate(kstDatePart(r.stop)),
         kstTimePart(r.stop),
         safeText(r.driver_dept),
         safeText(r.driver_name),
@@ -411,7 +442,7 @@ export async function generatePersonalWorkbook(rows, options = {}) {
     } else {
       const sheetName = `개인경비 청구 내역서 (${idx + 1})`.slice(0, 31);
       sh = cloneSheetStructure(workbook, baseSheet, sheetName);
-      clearDataRange(sh, 10, 80, 18, [10, 16]);
+      clearDataRange(sh, 10, 80, 18, [2, 10, 16]); // formula columns (B weekday, J, P) stay
     }
 
     sh.getCell('A4').value = safeText(page.dept);
@@ -439,8 +470,14 @@ export async function generatePersonalWorkbook(rows, options = {}) {
       sumKm += kmVal;
       sumTotal += rowTotal;
 
-      sh.getCell(rowNum, 1).value = dateStr;
-      sh.getCell(rowNum, 2).value = weekdayKo(dateStr);
+      // Real date so the template's yy/mm/dd format applies; B keeps the template formula
+      // (B12 is a shared-formula master, overwriting it with text breaks the file).
+      const dateVal = new Date(`${dateStr}T00:00:00Z`);
+      sh.getCell(rowNum, 1).value = Number.isFinite(dateVal.getTime()) ? dateVal : dateStr;
+      sh.getCell(rowNum, 2).value = {
+        formula: `IF(A${rowNum}="","",TEXT(A${rowNum},"aaaa"))`,
+        result: weekdayKo(dateStr) ? `${weekdayKo(dateStr)}요일` : '',
+      };
       sh.getCell(rowNum, 3).value = safeText(r.account);
       sh.getCell(rowNum, 4).value = safeText(r.purpose);
       sh.getCell(rowNum, 5).value = safeText(r.company);
