@@ -1,5 +1,6 @@
 // 데스크톱 공통 부품. 모든 화면은 여기 부품과 desktop.css 클래스만 쓴다.
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { errorText } from './lib/model.mjs';
 
 export const DesktopContext = createContext(null);
@@ -215,7 +216,7 @@ export function Modal({ title, onClose, children, footer, wide }) {
     window.addEventListener('keydown', onKey);
     return () => { window.removeEventListener('keydown', onKey); before?.focus?.(); };
   }, []);
-  return (
+  const content = (
     <div className="dk-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
       <div ref={box} tabIndex={-1} className={`dk-modal ${wide ? 'dk-modal-wide' : ''}`} role="dialog" aria-modal="true" aria-label={title}>
         <header className="dk-modal-head">
@@ -227,6 +228,8 @@ export function Modal({ title, onClose, children, footer, wide }) {
       </div>
     </div>
   );
+  const host = typeof document !== 'undefined' ? (document.querySelector('.dk') || document.body) : null;
+  return host ? createPortal(content, host) : content;
 }
 
 export function ConfirmModal({ title, children, confirmText = '확인', danger, busy, onConfirm, onClose }) {

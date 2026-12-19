@@ -1,11 +1,11 @@
-// S40 운영 통계 · S50 차량별 운영 현황 · S51 차량 운영 상세
-import { useMemo, useState } from 'react';
+// S40 운영 통계 · S50 차량별 운영 현황 · S51 차량 운영 상세 · 월간 운영비 · 배차 비교
+import { useEffect, useMemo, useState } from 'react';
 import {
   useDesktop, useAsync, PageHead, Panel, DataTable, Badge, Button,
   AsyncView, Segmented, Field, Input, Select, Modal, Photo, PhotoCompare, KV, Empty,
 } from '../ui.jsx';
 import { aggregateStats, errorText } from '../lib/model.mjs';
-import { fmtDate, km, won, num, monthLabel, todayKst } from '../lib/format.mjs';
+import { fmtDate, km, won, num, monthLabel, shiftMonth, todayKst } from '../lib/format.mjs';
 import {
   filterTripsForStats,
   comparisonTripsForStats,
@@ -15,20 +15,243 @@ import {
   fmtLiters,
 } from './ops/stats.mjs';
 import { VehicleHeaderCard, MetricBar } from './ops/widgets.jsx';
+import {
+  DEFAULT_FUEL_PRICES,
+  STORAGE_KEYS,
+  computeMonthlyOperatingCost,
+  createDemoScenarioData,
+  optimizeDispatch,
+  readStoredJson,
+  writeStoredJson,
+} from './ops/operatingCost.mjs';
+import MonthlyOperatingCost from './ops/MonthlyOperatingCost.jsx';
+import DispatchComparison from './ops/DispatchComparison.jsx';
 
 export default function Stats() {
-  const { api, vehicles, vehicleMap, userMap } = useDesktop();
+  const { api, vehicles, vehicleMap, userMap, toast } = useDesktop();
   const [month, setMonth] = useState(() => todayKst().slice(0, 7));
   const [vehicleFilter, setVehicleFilter] = useState(null);
-  const [view, setView] = useState('summary'); // 'summary' (S40) | 'compare' (S50) | 'detail' (S51)
+  const [view, setView] = useState('summary'); // 'summary' (S40) | 'compare' (S50) | 'monthly-cost' | 'dispatch' | 'detail' (S51)
   const [detailVehicleId, setDetailVehicleId] = useState(null);
+
+  // 월간 운영비 · 배차 비교 전용 상태
+  const [dataMode, setDataMode] = useState('demo'); // 'demo' (30초 시연) | 'live' (실제 DB)
+  const [demoOptions, setDemoOptions] = useState({
+    requireTucsonForLongTrip: false,
+    conflictMaintenanceOnAvante: false,
+    conflictReservationOnAvante: false,
+  });
+  const [includePendingReview, setIncludePendingReview] = useState(false);
+  const [fuelRegion, setFuelRegion] = useState(() => readStoredJson(STORAGE_KEYS.fuelRegion, '00'));
+  const [fuelPriceMode, setFuelPriceMode] = useState(() => readStoredJson(STORAGE_KEYS.fuelPriceMode, 'demo')); // 'demo' | 'opinet' | 'custom'
+  const [fuelPrices, setFuelPrices] = useState(() => ({
+    ...DEFAULT_FUEL_PRICES,
+    ...readStoredJson(STORAGE_KEYS.fuelPrices, {}),
+  }));
+  const [liveFuelState, setLiveFuelState] = useState({ loading: false, data: null, error: null });
+  const [vehicleSpecOverrides, setVehicleSpecOverrides] = useState(() =>
+    readStoredJson(STORAGE_KEYS.vehicleSpecs, {}),
+  );
+  const [liveManualCosts, setLiveManualCosts] = useState(() =>
+    readStoredJson(`${STORAGE_KEYS.manualCostsPrefix}${todayKst().slice(0, 7)}`, {}),
+  );
+  const [demoManualOverride, setDemoManualOverride] = useState(null);
+
+  useEffect(() => {
+    setLiveManualCosts(readStoredJson(`${STORAGE_KEYS.manualCostsPrefix}${month}`, {}));
+  }, [month]);
+
+  async function loadLiveFuelPrices(sido = fuelRegion, { refresh = false, apply = false } = {}) {
+    setLiveFuelState((s) => ({ ...s, loading: true, error: null }));
+    try {
+      const qs = `sido=${encodeURIComponent(sido)}${refresh ? '&refresh=1' : ''}`;
+      const res = await api.get(`/fuel-prices?${qs}`);
+      setLiveFuelState({ loading: false, data: res, error: null });
+      if (apply && res?.prices) {
+        const merged = { ...DEFAULT_FUEL_PRICES, ...res.prices };
+        setFuelPrices(merged);
+        setFuelPriceMode('opinet');
+        writeStoredJson(STORAGE_KEYS.fuelPrices, merged);
+        writeStoredJson(STORAGE_KEYS.fuelPriceMode, 'opinet');
+        toast(
+          `${res.regionName} ${res.live ? '오피넷 실시간' : '공시 참고'} 유가(휘발유 ${won(merged.gasoline)} · 경유 ${won(merged.diesel)})를 적용했습니다.`,
+          res.live ? 'success' : 'info',
+        );
+      }
+      return res;
+    } catch (err) {
+      setLiveFuelState((s) => ({ ...s, loading: false, error: err }));
+      if (apply) toast(errorText(err), 'danger');
+      return null;
+    }
+  }
+
+  useEffect(() => {
+    loadLiveFuelPrices(fuelRegion, { refresh: false, apply: false });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, fuelRegion]);
+
+  // 실제 운행 데이터 전환 시 오피넷 유가가 로드되어 있고 사용자가 직접 입력하지 않았다면 자동 반영
+  function handleDataModeChange(nextMode) {
+    setDataMode(nextMode);
+    if (nextMode === 'live' && fuelPriceMode === 'demo' && liveFuelState.data?.prices) {
+      const merged = { ...DEFAULT_FUEL_PRICES, ...liveFuelState.data.prices };
+      setFuelPrices(merged);
+      setFuelPriceMode('opinet');
+      writeStoredJson(STORAGE_KEYS.fuelPrices, merged);
+      writeStoredJson(STORAGE_KEYS.fuelPriceMode, 'opinet');
+    }
+  }
+
+  function handleFuelRegionChange(nextSido) {
+    setFuelRegion(nextSido);
+    writeStoredJson(STORAGE_KEYS.fuelRegion, nextSido);
+    if (fuelPriceMode === 'opinet') {
+      loadLiveFuelPrices(nextSido, { refresh: false, apply: true });
+    }
+  }
+
+  function handleFuelPricesChange(next, mode = 'custom') {
+    setFuelPrices(next);
+    setFuelPriceMode(mode);
+    writeStoredJson(STORAGE_KEYS.fuelPrices, next);
+    writeStoredJson(STORAGE_KEYS.fuelPriceMode, mode);
+  }
+
+  async function handleConnectOpinetKey(apiKey) {
+    const res = await api.post('/fuel-prices/opinet-key', { apiKey });
+    setLiveFuelState({ loading: false, data: res, error: null });
+    if (res?.prices) {
+      const merged = { ...DEFAULT_FUEL_PRICES, ...res.prices };
+      setFuelPrices(merged);
+      setFuelPriceMode('opinet');
+      writeStoredJson(STORAGE_KEYS.fuelPrices, merged);
+      writeStoredJson(STORAGE_KEYS.fuelPriceMode, 'opinet');
+    }
+    toast(
+      apiKey
+        ? `오피넷 실시간 API가 연결되었습니다. (휘발유 ${won(res?.prices?.gasoline)} · 경유 ${won(res?.prices?.diesel)})`
+        : '오피넷 런타임 키를 초기화했습니다.',
+      'success',
+    );
+    return res;
+  }
+
+  function handleVehicleSpecOverridesChange(next) {
+    setVehicleSpecOverrides(next);
+    writeStoredJson(STORAGE_KEYS.vehicleSpecs, next);
+  }
+
+  function handleSaveManualCosts(next) {
+    if (dataMode === 'demo') {
+      setDemoManualOverride(next);
+      toast('시연 월간 비용 입력값을 반영했습니다.', 'success');
+    } else {
+      setLiveManualCosts(next);
+      writeStoredJson(`${STORAGE_KEYS.manualCostsPrefix}${month}`, next);
+      toast(`${monthLabel(month)} 월간 운영비 입력값을 저장했습니다.`, 'success');
+    }
+  }
+
+  const prevMonth = useMemo(() => shiftMonth(month, -1), [month]);
 
   const state = useAsync(
     () => api.get(`/trips?month=${encodeURIComponent(month)}`),
     [api, month],
   );
 
+  const opCostAux = useAsync(async () => {
+    const [prevTrips, maintenanceRecords, reservations, rateInfo] = await Promise.all([
+      api.get(`/trips?month=${encodeURIComponent(prevMonth)}`).catch(() => []),
+      api.get('/maintenance').catch(() => []),
+      api.get('/reservations').catch(() => []),
+      api.get(`/rates/${encodeURIComponent(month)}`).catch(() => ({ rate: 190 })),
+    ]);
+    return {
+      prevTrips: Array.isArray(prevTrips) ? prevTrips : [],
+      maintenanceRecords: Array.isArray(maintenanceRecords) ? maintenanceRecords : [],
+      reservations: Array.isArray(reservations) ? reservations : [],
+      personalRate: Number(rateInfo?.rate) || 190,
+    };
+  }, [api, month, prevMonth]);
+
   const trips = state.data || [];
+
+  const demoData = useMemo(
+    () => createDemoScenarioData(month, demoOptions),
+    [month, demoOptions],
+  );
+  const demoVehicleMap = useMemo(
+    () => new Map(demoData.vehicles.map((v) => [v.id, v])),
+    [demoData.vehicles],
+  );
+  const demoUserMap = useMemo(
+    () => new Map(demoData.users.map((u) => [u.id, u])),
+    [demoData.users],
+  );
+
+  const activeManualCosts = dataMode === 'demo'
+    ? (demoManualOverride || demoData.manualCosts)
+    : liveManualCosts;
+
+  const costSummary = useMemo(() => {
+    if (dataMode === 'demo') {
+      return computeMonthlyOperatingCost({
+        month,
+        trips: demoData.trips,
+        prevTrips: [],
+        maintenanceRecords: demoData.maintenanceRecords,
+        vehicleMap: demoVehicleMap,
+        personalRate: 190,
+        manualCosts: activeManualCosts,
+        isDemo: true,
+      });
+    }
+    const aux = opCostAux.data || { prevTrips: [], maintenanceRecords: [], personalRate: 190 };
+    return computeMonthlyOperatingCost({
+      month,
+      trips,
+      prevTrips: aux.prevTrips,
+      maintenanceRecords: aux.maintenanceRecords,
+      vehicleMap,
+      personalRate: aux.personalRate,
+      manualCosts: activeManualCosts,
+      isDemo: false,
+    });
+  }, [dataMode, month, demoData, demoVehicleMap, activeManualCosts, opCostAux.data, trips, vehicleMap]);
+
+  const dispatchResult = useMemo(() => {
+    if (dataMode === 'demo') {
+      return optimizeDispatch({
+        trips: demoData.trips,
+        vehicles: demoData.vehicles,
+        reservations: demoData.reservations,
+        maintenanceRecords: demoData.maintenanceRecords,
+        vehicleSpecOverrides,
+        fuelPrices,
+        includePendingReview: false,
+      });
+    }
+    const aux = opCostAux.data || { maintenanceRecords: [], reservations: [] };
+    return optimizeDispatch({
+      trips,
+      vehicles,
+      reservations: aux.reservations,
+      maintenanceRecords: aux.maintenanceRecords,
+      vehicleSpecOverrides,
+      fuelPrices,
+      includePendingReview,
+    });
+  }, [
+    dataMode,
+    demoData,
+    vehicleSpecOverrides,
+    fuelPrices,
+    opCostAux.data,
+    trips,
+    vehicles,
+    includePendingReview,
+  ]);
 
   const filteredTrips = useMemo(
     () => filterTripsForStats(trips, vehicleMap, vehicleFilter),
@@ -106,11 +329,30 @@ export default function Stats() {
   const singleVehicleId = vehicleFilter && vehicleFilter !== 'all' ? Number(vehicleFilter) : null;
   const selectedVehicle = singleVehicleId != null ? vehicleMap.get(singleVehicleId) : null;
 
+  const headerMeta = {
+    summary: { title: '운영 통계', icon: 'chart', subtitle: null, badge: '선택 기능 · 서버 API 제안 단계' },
+    compare: { title: '차량별 운영 현황', icon: 'car', subtitle: null, badge: '선택 기능 · 서버 API 제안 단계' },
+    'monthly-cost': {
+      title: '월간 차량운영비',
+      icon: 'wallet',
+      subtitle: '월별 차량 고정비·주유비·정비비·정산액을 항목별로 확인하고 법인차 km당 단가를 점검합니다.',
+      badge: null,
+    },
+    dispatch: {
+      title: '배차 비교 시뮬레이션',
+      icon: 'fuel',
+      subtitle: '보유 차량과 출장 일정을 유지한 채 서로 바꿀 수 있는 출장의 전후 예상 유류비를 비교합니다.',
+      badge: null,
+    },
+  }[view] || { title: '운영 통계', icon: 'chart', subtitle: null, badge: '선택 기능 · 서버 API 제안 단계' };
+
+  const isOpCostView = view === 'monthly-cost' || view === 'dispatch';
+
   return (
     <>
       <PageHead
-        title={view === 'compare' ? '차량별 운영 현황' : '운영 통계'}
-        icon={view === 'compare' ? 'car' : 'chart'}
+        title={headerMeta.title}
+        icon={headerMeta.icon}
         actions={(
           <Segmented
             value={view}
@@ -118,56 +360,121 @@ export default function Stats() {
             options={[
               ['summary', '운영 통계'],
               ['compare', '차량별 비교'],
+              ['monthly-cost', '월간 운영비'],
+              ['dispatch', '배차 비교'],
             ]}
           />
         )}
       >
-        <div style={{ marginTop: 6 }}>
-          <Badge tone="info">선택 기능 · 서버 API 제안 단계</Badge>
-        </div>
+        {headerMeta.badge && (
+          <div style={{ marginTop: 6 }}>
+            <Badge tone="info">{headerMeta.badge}</Badge>
+          </div>
+        )}
+        {headerMeta.subtitle && (
+          <p className="dk-muted" style={{ margin: '6px 0 0', fontSize: 14 }}>
+            {headerMeta.subtitle}
+          </p>
+        )}
       </PageHead>
 
-      <Panel>
-        <div className="dk-filters">
-          <Field label="기간 (월)" icon="calendar">
-            <Input
-              type="month"
-              value={month}
-              onChange={(e) => {
-                if (e.target.value) setMonth(e.target.value);
-              }}
-            />
-          </Field>
+      {!isOpCostView && (
+        <Panel>
+          <div className="dk-filters">
+            <Field label="기간 (월)" icon="calendar">
+              <Input
+                type="month"
+                value={month}
+                onChange={(e) => {
+                  if (e.target.value) setMonth(e.target.value);
+                }}
+              />
+            </Field>
 
-          <Field label="차량" icon="car">
-            <Select
-              value={vehicleFilter}
-              onChange={(v) => setVehicleFilter(v)}
-              options={vehicleOptions}
-              placeholder="전체 법인차량"
-            />
-          </Field>
+            <Field label="차량" icon="car">
+              <Select
+                value={vehicleFilter}
+                onChange={(v) => setVehicleFilter(v)}
+                options={vehicleOptions}
+                placeholder="전체 법인차량"
+              />
+            </Field>
 
-          <div className="dk-actions">
-            {singleVehicleId != null && (
-              <Button variant="secondary" onClick={() => openDetail(singleVehicleId)}>
-                선택 차량 상세
-              </Button>
-            )}
-            {view === 'summary' ? (
-              <Button variant="primary" onClick={() => setView('compare')}>
-                전체 차량 비교
-              </Button>
-            ) : (
-              <Button variant="secondary" onClick={() => setView('summary')}>
-                운영 통계 요약
-              </Button>
-            )}
+            <div className="dk-actions">
+              {singleVehicleId != null && (
+                <Button variant="secondary" onClick={() => openDetail(singleVehicleId)}>
+                  선택 차량 상세
+                </Button>
+              )}
+              {view === 'summary' && (
+                <>
+                  <Button variant="secondary" onClick={() => setView('monthly-cost')}>
+                    월간 운영비 보기
+                  </Button>
+                  <Button variant="primary" onClick={() => setView('compare')}>
+                    전체 차량 비교
+                  </Button>
+                </>
+              )}
+              {view === 'compare' && (
+                <>
+                  <Button variant="secondary" onClick={() => setView('summary')}>
+                    운영 통계 요약
+                  </Button>
+                  <Button variant="primary" onClick={() => setView('monthly-cost')}>
+                    월간 운영비 보기
+                  </Button>
+                </>
+              )}
+            </div>
           </div>
-        </div>
-      </Panel>
+        </Panel>
+      )}
 
-      <AsyncView state={state}>
+      {view === 'monthly-cost' ? (
+        <MonthlyOperatingCost
+          month={month}
+          onMonthChange={setMonth}
+          dataMode={dataMode}
+          onDataModeChange={handleDataModeChange}
+          costSummary={costSummary}
+          dispatchResult={dispatchResult}
+          manualCosts={activeManualCosts}
+          onSaveManualCosts={handleSaveManualCosts}
+          onResetDemoManualCosts={() => {
+            setDemoManualOverride(null);
+            toast('시연용 기본 비용으로 복원했습니다.', 'info');
+          }}
+          onOpenDispatch={() => setView('dispatch')}
+        />
+      ) : view === 'dispatch' ? (
+        <DispatchComparison
+          month={month}
+          onMonthChange={setMonth}
+          dataMode={dataMode}
+          onDataModeChange={handleDataModeChange}
+          demoOptions={demoOptions}
+          onDemoOptionsChange={setDemoOptions}
+          dispatchResult={dispatchResult}
+          fuelPrices={fuelPrices}
+          fuelPriceMode={fuelPriceMode}
+          onFuelPricesChange={handleFuelPricesChange}
+          fuelRegion={fuelRegion}
+          onFuelRegionChange={handleFuelRegionChange}
+          liveFuelState={liveFuelState}
+          onRefreshLiveFuel={() => loadLiveFuelPrices(fuelRegion, { refresh: true, apply: true })}
+          onApplyLiveFuel={() => loadLiveFuelPrices(fuelRegion, { refresh: false, apply: true })}
+          onConnectOpinetKey={handleConnectOpinetKey}
+          vehicles={dataMode === 'demo' ? demoData.vehicles : vehicles}
+          vehicleSpecOverrides={vehicleSpecOverrides}
+          onVehicleSpecOverridesChange={handleVehicleSpecOverridesChange}
+          includePendingReview={includePendingReview}
+          onIncludePendingReviewChange={setIncludePendingReview}
+          userMap={dataMode === 'demo' ? demoUserMap : userMap}
+          onBackToMonthly={() => setView('monthly-cost')}
+        />
+      ) : (
+        <AsyncView state={state}>
         {() => (view === 'summary' ? (
           <>
             <div className="dk-grid dk-grid-2">
@@ -298,7 +605,8 @@ export default function Stats() {
             </Panel>
           </>
         ))}
-      </AsyncView>
+        </AsyncView>
+      )}
     </>
   );
 }
