@@ -10,6 +10,7 @@ import {
   formatConflictMessage,
   formatDuration,
   formatTimeOnlyRange,
+  resolveServerConflict,
   toFormParts,
   validateReservationForm,
 } from './logic.mjs';
@@ -97,18 +98,12 @@ export default function ReservationForm({
     } catch (e) {
       if (e.status === 409 && e.detail === 'SLOT_TAKEN') {
         const fresh = (await onReloadReservations?.()) || reservations;
-        const info = computeConflictInfo(fresh, corporateList, {
+        setServerConflict(resolveServerConflict(e, fresh, corporateList, {
           vehicleId: Number(nextForm.vehicle),
           startIso: v.startIso,
           stopIso: v.stopIso,
           excludeId: editing?.id ?? null,
-        });
-        setServerConflict({
-          conflicts: info.conflicts,
-          nearestSlot: info.nearestSlot,
-          altVehicles: info.altVehicles,
-          fromServer: true,
-        });
+        }));
       } else {
         setServerError(e);
       }

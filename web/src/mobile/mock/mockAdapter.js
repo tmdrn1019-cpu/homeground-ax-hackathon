@@ -1,6 +1,7 @@
 // Independent Mock Adapter matching drive-kit/starter/clients/shared/api.mjs and contracts/openapi.json.
 // Swap out by passing a real `api` prop to <MobileApp api={realApi} />.
 import {
+  buildVehicleAvailabilityList,
   extractExifCapturedTime,
   findSlotConflict,
   nowKstIso,
@@ -269,6 +270,36 @@ export function createMockApi(options = {}) {
       };
       state.vehicles.push(vehicle);
       return { id, vehicle: clone(vehicle) };
+    }
+
+    // GET /reservations/availability?start=&stop=&exclude_id=
+    if (method === 'GET' && pathname === '/reservations/availability') {
+      const start = query.get('start') || '';
+      const stop = query.get('stop') || '';
+      const excludeIdRaw = query.get('exclude_id');
+      const excludeId = excludeIdRaw ? Number(excludeIdRaw) : null;
+      if (!start || !stop || Date.parse(start) >= Date.parse(stop)) {
+        throw makeError(422, 'TIME');
+      }
+      const corp = state.vehicles.filter((v) => v.active && v.owner === null);
+      const list = buildVehicleAvailabilityList({
+        corporateVehicles: corp,
+        reservations: state.reservations,
+        users: state.users,
+        start,
+        stop,
+        excludeId,
+      });
+      return clone(
+        list.map((item) => ({
+          id: item.id,
+          plate: item.plate,
+          model: item.model,
+          available: item.available,
+          conflicts: item.conflicts,
+          reason: item.reason,
+        })),
+      );
     }
 
     // GET /reservations
@@ -734,9 +765,16 @@ export function createMockApi(options = {}) {
     put: (path, body) => call('PUT', path, body),
     patch: (path, body) => call('PATCH', path, body),
     remove: (path) => call('DELETE', path),
-    upload: (id, kind, file) => {
+    upload: (id, kind, file, extraFields) => {
       const data = new FormData();
       if (file) data.append('file', file);
+      if (extraFields && typeof extraFields === 'object') {
+        for (const [key, value] of Object.entries(extraFields)) {
+          if (value !== undefined && value !== null) {
+            data.append(key, value);
+          }
+        }
+      }
       return call('POST', `/trips/${id}/photos?kind=${kind}`, data);
     },
   };

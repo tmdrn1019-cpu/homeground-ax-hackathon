@@ -144,7 +144,7 @@ export default function Vehicles() {
   }
 
   function formatSaveError(err) {
-    if (err?.status === 409 && err?.detail === 'CONFLICT') {
+    if (err?.status === 409 && (err?.detail === 'CONFLICT' || err?.detail === 'DUPLICATE_PLATE')) {
       return '이미 등록된 차량번호입니다.';
     }
     return errorText(err);

@@ -21,12 +21,16 @@ import {
   SegmentControl,
 } from '../components/Layout.jsx';
 import {
+  buildRecentMonthOptions,
+  currentMonthKst,
   formatDateDot,
   formatDateMonthDay,
   formatDateShortDay,
+  formatDateTimeCompact,
   formatKm,
   formatMonthKorean,
   formatNumber,
+  formatReviewStatus,
   formatTimeHHMM,
   formatWon,
   parseNonNegativeInt,
@@ -45,11 +49,13 @@ const PURPOSE_OPTIONS = [
   { value: '기타', label: '기타' },
 ];
 
-const MONTH_OPTIONS = [
-  { value: '2026-12', label: '2026년 12월' },
-  { value: '2026-11', label: '2026년 11월' },
-  { value: '2026-10', label: '2026년 10월' },
-];
+function getMonthOptions(currentSelection) {
+  const base = buildRecentMonthOptions(currentMonthKst(), 4);
+  if (currentSelection && !base.some((m) => m.value === currentSelection)) {
+    return [{ value: currentSelection, label: formatMonthKorean(currentSelection) }, ...base];
+  }
+  return base;
+}
 
 // S19 개인차량 증빙
 export function ScreenS19({ c }) {
@@ -57,10 +63,10 @@ export function ScreenS19({ c }) {
   const startPhoto = c.tripDraft.startPhoto;
   const endPhoto = c.tripDraft.endPhoto;
 
-  const startCaptured = startPhoto?.captured ? formatTimeHHMM(startPhoto.captured) : '09:00';
-  const startUploaded = startPhoto?.uploaded ? formatTimeHHMM(startPhoto.uploaded) : '09:01';
+  const startCaptured = startPhoto?.captured ? formatTimeHHMM(startPhoto.captured) : null;
+  const startUploaded = startPhoto?.uploaded ? formatTimeHHMM(startPhoto.uploaded) : '-';
   const endCaptured = endPhoto?.captured ? formatTimeHHMM(endPhoto.captured) : null;
-  const endUploaded = endPhoto?.uploaded ? formatTimeHHMM(endPhoto.uploaded) : '11:32';
+  const endUploaded = endPhoto?.uploaded ? formatTimeHHMM(endPhoto.uploaded) : '-';
 
   const onFileSelected = (e) => {
     const file = e.target.files?.[0];
@@ -119,9 +125,11 @@ export function ScreenS19({ c }) {
           <SectionHeading icon={<ClockIcon size={17} />} title="사진 촬영 시각" />
           <InfoRow
             icon={<DocIcon size={17} />}
-            label="출발 촬영 / 업로드"
-            value={`${startCaptured} / ${startUploaded}`}
+            label="출발 촬영"
+            pill={startCaptured ? undefined : '미확인'}
+            value={startCaptured || undefined}
           />
+          <InfoRow icon={<CameraIcon size={17} />} label="출발 사진 업로드" value={startUploaded} />
           <InfoRow
             icon={<DocIcon size={17} />}
             label="도착 촬영"
@@ -161,7 +169,10 @@ export function ScreenS19({ c }) {
 export function ScreenS20({ c }) {
   const project = c.projectById(c.bizTripForm.projectId);
   const dynamicAccounts = Array.isArray(c.expenseCategories)
-    ? c.expenseCategories.map((cat) => cat.account).filter(Boolean)
+    ? c.expenseCategories
+        .map((cat) => (typeof cat === 'string' ? cat : cat?.account))
+        .filter(Boolean)
+        .map((acc) => ({ value: acc, label: acc }))
     : [];
   const accountOptions = dynamicAccounts.length > 0 ? dynamicAccounts : ACCOUNT_OPTIONS;
 
@@ -445,51 +456,150 @@ export function ScreenS46({ c }) {
   };
 }
 
-// S22 개인 경비 제출 완료 / 내 운행 내역
+// S22 운행 기록 상세 / 내 운행 내역 (법인·개인 모두 지원)
 export function ScreenS22({ c }) {
+  const monthOptions = getMonthOptions(c.historyMonth);
   const monthTrips = c.trips.filter(
     (t) => t.state === 'done' && String(t.start || '').startsWith(c.historyMonth),
   );
+  const featuredBase =
+    monthTrips.find((t) => Number(t.id) === Number(c.selectedHistoryTripId)) ||
+    c.trips.find((t) => Number(t.id) === Number(c.selectedHistoryTripId)) ||
+    monthTrips[0] ||
+    null;
   const featured =
-    monthTrips.find((t) => Number(t.id) === Number(c.selectedHistoryTripId)) || monthTrips[0] || null;
+    c.selectedTripDetail && featuredBase && Number(c.selectedTripDetail.id) === Number(featuredBase.id)
+      ? { ...featuredBase, ...c.selectedTripDetail }
+      : featuredBase;
+
   const featuredDetails =
     featured && typeof featured.details === 'string'
-      ? JSON.parse(featured.details || '{}')
+      ? (() => {
+          try {
+            return JSON.parse(featured.details || '{}');
+          } catch {
+            return {};
+          }
+        })()
       : featured?.details || {};
 
+  const featuredVehicle = featured ? c.vehicleById(featured.vehicle) : c.activeVehicle;
+  const isPersonalFeatured = featured
+    ? featured.personal_owner != null || Boolean(featuredVehicle?.owner != null)
+    : c.isPersonalTrip;
+
   const routeText = featured
-    ? [featured.origin || '본사', featuredDetails.waypoint, featured.destination || '판교']
+    ? [featured.origin || '사무실', featuredDetails.waypoint, featured.destination || '-']
         .filter(Boolean)
         .join(' → ')
-    : [c.evidenceForm.origin || '본사', c.evidenceForm.waypoint, c.evidenceForm.destination || '본사']
+    : [c.evidenceForm.origin || '사무실', c.evidenceForm.waypoint, c.evidenceForm.destination || '-']
         .filter(Boolean)
         .join(' → ');
 
   const featuredKm = featured?.km ?? c.personalExpenseSummary.km;
-  const featuredTotal = featured?.expenseTotal ?? c.personalExpenseSummary.total;
+  const featuredTotal =
+    featured?.expenseTotal ?? featured?.expense_total ?? featured?.expenses?.[0]?.total ?? c.personalExpenseSummary.total;
   const featuredProject =
     (featured && c.projectById(featured.project)?.name) ||
     c.projectById(c.bizTripForm.projectId)?.name ||
-    'AX 설비 점검';
-  const reviewLabel =
-    featured?.review === 'checked' ? '확인 완료' : featured?.review === 'attention' ? '재확인 필요' : '검토 대기';
+    '-';
+  const review = formatReviewStatus(featured?.review);
+  const startPhoto = (featured?.photos || []).filter((p) => p.kind === 'start').slice(-1)[0] || null;
+  const endPhoto = (featured?.photos || []).filter((p) => p.kind === 'end').slice(-1)[0] || null;
+  const hasFuel = Boolean(featuredDetails.liters || featuredDetails.amount);
 
   return {
     content: (
       <>
-        <PageTitle icon={<WalletIcon size={24} />} title="개인 경비 제출 완료" />
+        <PageTitle
+          icon={<WalletIcon size={24} />}
+          title={isPersonalFeatured ? '개인 경비 · 운행 상세' : '운행 기록 상세'}
+        />
 
         <GlassPanel>
           <InfoRow
             icon={<CarIcon size={17} />}
-            label={`${formatDateMonthDay(featured?.start || c.tripDraft.startAt)} · ${featured?.personal_owner === null ? '법인차량' : '개인차량'}`}
-            pill={reviewLabel}
-            pillTone={featured?.review === 'checked' ? 'success' : featured?.review === 'attention' ? 'warn' : 'info'}
+            label={
+              featuredVehicle
+                ? `${featuredVehicle.model} · ${featuredVehicle.plate}`
+                : `${formatDateMonthDay(featured?.start || c.tripDraft.startAt)} · ${isPersonalFeatured ? '개인차량' : '법인차량'}`
+            }
+            pill={review.label}
+            pillTone={review.tone}
           />
-          <SectionHeading icon={<DocIcon size={17} />} title={routeText} />
-          <InfoRow icon={<GaugeIcon size={17} />} label="운행거리" value={formatKm(featuredKm)} highlight />
-          <InfoRow icon={<DocIcon size={17} />} label="총 청구액" value={formatWon(featuredTotal)} highlight />
+          <SectionHeading icon={<PinIcon size={17} />} title={routeText} />
+          <InfoRow
+            icon={<ClockIcon size={17} />}
+            label="출발 · 도착 시각"
+            value={
+              featured
+                ? `${formatDateTimeCompact(featured.start)} → ${formatTimeHHMM(featured.stop)}`
+                : '-'
+            }
+          />
+          <InfoRow
+            icon={<GaugeIcon size={17} />}
+            label="출발 · 도착 거리"
+            value={
+              featured?.odo1 != null && featured?.odo2 != null
+                ? `${formatNumber(featured.odo1)} km → ${formatNumber(featured.odo2)} km`
+                : '-'
+            }
+          />
+          <InfoRow icon={<GaugeIcon size={17} />} label="총 주행거리" value={formatKm(featuredKm)} highlight />
           <InfoRow icon={<FolderIcon size={17} />} label="프로젝트" value={featuredProject} />
+
+          {!isPersonalFeatured && hasFuel && (
+            <InfoRow
+              icon={<DocIcon size={17} />}
+              label="주유 기록"
+              value={`${featuredDetails.liters ?? 0} L · ${formatWon(featuredDetails.amount ?? 0)} (${featuredDetails.card === 'personal' ? '개인카드' : '법인카드'})`}
+            />
+          )}
+
+          {isPersonalFeatured && (
+            <>
+              <InfoRow icon={<DocIcon size={17} />} label="총 청구액" value={formatWon(featuredTotal)} highlight />
+              {featuredDetails.document && (
+                <InfoRow icon={<DocIcon size={17} />} label="업무 문서번호" value={featuredDetails.document} />
+              )}
+            </>
+          )}
+
+          {(startPhoto?.previewUrl || endPhoto?.previewUrl) && (
+            <div className="m-detail-photos">
+              {startPhoto?.previewUrl && (
+                <button
+                  type="button"
+                  className="m-detail-photo-card"
+                  onClick={() =>
+                    c.setZoomModal({
+                      title: '출발 계기판 원본',
+                      imageUrl: startPhoto.previewUrl,
+                    })
+                  }
+                >
+                  <img src={startPhoto.previewUrl} alt="출발 계기판" />
+                  <span>출발 · AI {startPhoto.first_odo != null ? formatKm(startPhoto.first_odo) : '미인식'}</span>
+                </button>
+              )}
+              {endPhoto?.previewUrl && (
+                <button
+                  type="button"
+                  className="m-detail-photo-card"
+                  onClick={() =>
+                    c.setZoomModal({
+                      title: '도착 계기판 원본',
+                      imageUrl: endPhoto.previewUrl,
+                    })
+                  }
+                >
+                  <img src={endPhoto.previewUrl} alt="도착 계기판" />
+                  <span>도착 · AI {endPhoto.first_odo != null ? formatKm(endPhoto.first_odo) : '미인식'}</span>
+                </button>
+              )}
+            </div>
+          )}
         </GlassPanel>
 
         <GlassPanel>
@@ -503,7 +613,7 @@ export function ScreenS22({ c }) {
                 value={c.historyMonth}
                 onChange={(e) => c.openHistory(e.target.value)}
               >
-                {MONTH_OPTIONS.map((m) => (
+                {monthOptions.map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.label}
                   </option>
@@ -514,17 +624,19 @@ export function ScreenS22({ c }) {
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             {monthTrips.map((t) => {
-              const det = typeof t.details === 'string' ? JSON.parse(t.details || '{}') : t.details || {};
-              const purpose = det.purpose || (t.personal_owner == null ? '법인운행' : '국내출장');
+              const car = c.vehicleById(t.vehicle);
+              const tripExpense = t.expenseTotal ?? t.expense_total;
               const amountDisplay =
-                t.expenseTotal != null ? formatWon(t.expenseTotal) : formatKm(t.km ?? 0);
+                tripExpense != null ? formatWon(tripExpense) : formatKm(t.km ?? 0);
+              const isSelected = Number(t.id) === Number(featured?.id);
               return (
                 <InfoRow
                   key={t.id}
                   icon={<DocIcon size={17} />}
-                  label={`${formatDateDot(t.start)}  ${purpose}`}
-                  value={amountDisplay}
-                  onClick={() => c.setSelectedHistoryTripId(t.id)}
+                  label={`${formatDateDot(t.start)}  ${t.destination || car?.model || '운행'}`}
+                  pill={isSelected ? '선택됨' : undefined}
+                  value={isSelected ? undefined : amountDisplay}
+                  onClick={() => c.selectHistoryTrip(t.id)}
                 />
               );
             })}
@@ -543,6 +655,8 @@ export function ScreenS22({ c }) {
 
 // S57 운행 내역 없음
 export function ScreenS57({ c }) {
+  const monthOptions = getMonthOptions(c.historyMonth);
+
   return {
     content: (
       <>
@@ -554,7 +668,7 @@ export function ScreenS57({ c }) {
             icon={<DocIcon size={16} />}
             label="조회 월"
             value={c.historyMonth}
-            options={MONTH_OPTIONS}
+            options={monthOptions}
             rightIcon="chevron"
             onChange={(val) => c.openHistory(val)}
           />

@@ -1,6 +1,6 @@
 import React from 'react';
 import { CloseIcon, ExpandIcon } from './Icons.jsx';
-import { formatNumber } from '../utils/format.js';
+import { formatDateTimeCompact, formatNumber, nowKstIso } from '../utils/format.js';
 
 export function VehicleThumb({ model = '' }) {
   const m = String(model);
@@ -74,6 +74,9 @@ export function VehicleThumb({ model = '' }) {
 export function VehicleCard({
   vehicle,
   badge,
+  badgePill = null,
+  subtitle = null,
+  subtitleTone = 'muted',
   selected = false,
   muted = false,
   disabled = false,
@@ -92,6 +95,12 @@ export function VehicleCard({
     .filter(Boolean)
     .join(' ');
 
+  const rightBadge = badgePill ? (
+    <span className={`m-pill m-pill--${badgePill.tone || 'info'} m-car-pill`}>{badgePill.label}</span>
+  ) : (
+    <span className={`m-car-badge ${disabled ? 'm-car-badge--muted' : ''}`}>{badgeLabel}</span>
+  );
+
   if (onClick) {
     return (
       <button type="button" className={className} onClick={onClick} disabled={disabled}>
@@ -99,8 +108,9 @@ export function VehicleCard({
         <span className="m-car-meta">
           <span className="m-car-name">{model}</span>
           <span className="m-car-plate">{plate}</span>
+          {subtitle && <span className={`m-car-sub m-car-sub--${subtitleTone}`}>{subtitle}</span>}
         </span>
-        <span className={`m-car-badge ${disabled ? 'm-car-badge--muted' : ''}`}>{badgeLabel}</span>
+        {rightBadge}
       </button>
     );
   }
@@ -111,8 +121,9 @@ export function VehicleCard({
       <div className="m-car-meta">
         <div className="m-car-name">{model}</div>
         <div className="m-car-plate">{plate}</div>
+        {subtitle && <div className={`m-car-sub m-car-sub--${subtitleTone}`}>{subtitle}</div>}
       </div>
-      <div className="m-car-badge">{badgeLabel}</div>
+      {rightBadge}
     </div>
   );
 }
@@ -219,13 +230,14 @@ export function DashboardPreview({
 
 export function ReceiptPreview({
   imageUrl,
-  dateText = '2026.12.19  10:45',
+  dateText,
   unitPrice = '1,600원/L',
   liters = '20.00',
   amount = '32,000',
   partialFail = false,
   onZoom,
 }) {
+  const shownDate = dateText || formatDateTimeCompact(nowKstIso());
   return (
     <div
       className="m-receipt-frame"
@@ -249,7 +261,7 @@ export function ReceiptPreview({
       ) : (
         <div className="m-receipt-paper">
           <div className="m-receipt-title">주유 영수증 · 시연용</div>
-          <div className="m-receipt-date">{dateText}</div>
+          <div className="m-receipt-date">{shownDate}</div>
           <div className="m-receipt-line">
             <span>휘발유</span>
             <span>{unitPrice}</span>

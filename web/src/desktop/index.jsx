@@ -47,12 +47,25 @@ function fromPath(pathname) {
 }
 
 // 상단 헤더 + 좌측 메뉴 틀 (S25 포함 모든 화면 공통)
-function Shell({ label, onUser, nav, children }) {
+function Shell({ label, onUser, onMobile, nav, children }) {
   return (
     <div className="dk">
       <header className="dk-top">
         <div className="dk-logo"><span aria-hidden="true">//</span> ENScape Drive</div>
         <div className="dk-top-user">
+          {onMobile && (
+            <a
+              href="/m"
+              className="dk-btn dk-btn-ghost"
+              style={{ height: 38, textDecoration: 'none' }}
+              onClick={(e) => {
+                e.preventDefault();
+                onMobile();
+              }}
+            >
+              모바일 화면 (/m)
+            </a>
+          )}
           <Icon name="bell" size={22} />
           {onUser
             ? <button type="button" className="dk-top-btn" onClick={onUser} title="화면 선택으로 돌아가기"><Icon name="user" size={22} /><span>{label}</span></button>
@@ -138,6 +151,10 @@ export default function DesktopApp({ api, actor = null, navigate }) {
     navigate?.(pathOf(screen));
   }
   function leave() { lookupSeq.current += 1; setLookups(EMPTY_LOOKUPS); setSession(null); setRoute(null); navigate?.('/'); }
+  const openMobile = useCallback(() => {
+    if (navigate) navigate('/m');
+    else if (typeof window !== 'undefined') window.location.assign('/m');
+  }, [navigate]);
 
   const ctx = useMemo(() => {
     const userMap = new Map(lookups.users.map((u) => [u.id, u]));
@@ -151,7 +168,7 @@ export default function DesktopApp({ api, actor = null, navigate }) {
       <Shell label="직원 선택 전" nav={[{ id: 'start', label: '시작', icon: 'doc', on: true, onClick: () => {} }]}>
         <div className="dk-content">
           <DesktopContext.Provider value={{ api: entryApi, toast }}>
-            <Entry fixedActor={typeof api === 'function' ? null : actor} onEnter={enter} />
+            <Entry fixedActor={typeof api === 'function' ? null : actor} onEnter={enter} onMobile={openMobile} />
           </DesktopContext.Provider>
         </div>
         <Toasts items={toasts} />
@@ -169,7 +186,7 @@ export default function DesktopApp({ api, actor = null, navigate }) {
   const label = session.role === 'admin' ? 'P&C 관리자' : `${session.user.name} · ${session.user.dept}`;
 
   return (
-    <Shell label={label} onUser={leave} nav={nav}>
+    <Shell label={label} onUser={leave} onMobile={openMobile} nav={nav}>
       <div className="dk-content" key={`${current.screen}-${current.params.id ?? ''}`}>
         <DesktopContext.Provider value={ctx}>
           {lookups.error ? <ErrorBox error={lookups.error} onRetry={reloadLookups} />

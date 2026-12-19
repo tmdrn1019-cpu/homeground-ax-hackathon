@@ -121,11 +121,7 @@ export default function Stats() {
             ]}
           />
         )}
-      >
-        <div style={{ marginTop: 6 }}>
-          <Badge tone="info">선택 기능 · 서버 API 제안 단계</Badge>
-        </div>
-      </PageHead>
+      />
 
       <Panel>
         <div className="dk-filters">
@@ -325,7 +321,7 @@ function VehicleOpsDetail({ month, vehicleId, trips, vehicleMap, userMap, onBack
       if (d.__error) {
         map[d.id] = { error: d.__error, receipt: null };
       } else {
-        const receipt = (d.photos || []).find((p) => p.kind === 'receipt') || null;
+        const receipt = (d.photos || []).filter((p) => p.kind === 'receipt' && p.active !== 0).slice(-1)[0] || null;
         map[d.id] = { error: null, receipt };
       }
     }
@@ -397,11 +393,7 @@ function VehicleOpsDetail({ month, vehicleId, trips, vehicleMap, userMap, onBack
             <Button variant="secondary" onClick={onBack}>차량별 비교로</Button>
           </>
         )}
-      >
-        <div style={{ marginTop: 6 }}>
-          <Badge tone="info">선택 기능 · 서버 API 제안 단계</Badge>
-        </div>
-      </PageHead>
+      />
 
       <div className="dk-grid dk-grid-2">
         <Panel>

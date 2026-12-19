@@ -6,13 +6,22 @@ import { fileURLToPath } from 'node:url';
 
 import { createMockApi } from '../web/src/mobile/mock/mockAdapter.js';
 import {
+  buildCompletionSummary,
+  buildRecentMonthOptions,
+  buildVehicleAvailabilityList,
+  classifyHomeState,
   computeAllowance,
   computeDistance,
   computePersonalExpense,
+  defaultReserveWindowKst,
   extractExifCapturedTime,
   findSlotConflict,
+  formatReviewStatus,
+  resizeImageForAi,
+  resolveDefaultOrigin,
   suggestAlternativeSlot,
   suggestAlternativeVehicles,
+  todayKst,
   validateFinishReading,
 } from '../web/src/mobile/utils/format.js';
 
@@ -388,4 +397,223 @@ test('Mock Adapter: failure cases (S14 OCR fail, S18 reversed, 0km/same photo AC
   const draft2 = await api.post('/trips', { vehicle: 2, project: 1, origin: '본사', destination: '판교' });
   const fakeBig = { name: 'huge.jpg', size: 9 * 1024 * 1024 };
   await assert.rejects(api.call('POST', `/trips/${draft2.id}/photos?kind=start`, { file: fakeBig }), (err) => err.status === 413);
+});
+
+test('U1 Home state classification: running > available reservation > upcoming reservation > empty', () => {
+  const reservations = [
+    {
+      id: 101,
+      vehicle: 1,
+      driver: 1,
+      start: '2026-12-20T09:00:00+09:00',
+      stop: '2026-12-20T12:00:00+09:00',
+      project: 1,
+      destination: '판교',
+      cancelled: 0,
+    },
+    {
+      id: 102,
+      vehicle: 2,
+      driver: 1,
+      start: '2026-12-20T14:00:00+09:00',
+      stop: '2026-12-20T16:00:00+09:00',
+      project: 2,
+      destination: '수원',
+      cancelled: 0,
+    },
+  ];
+
+  // Priority 1: running trip always wins over active reservation
+  const p1 = classifyHomeState({
+    runningTrip: { id: 55, state: 'running', vehicle: 1, odo1: 25086 },
+    reservations,
+    trips: [],
+    actorId: 1,
+    nowIso: '2026-12-20T10:00:00+09:00',
+  });
+  assert.equal(p1.mode, 'running');
+  assert.equal(p1.badge, '운행 중');
+  assert.equal(p1.primaryAction, '도착하기');
+
+  // Priority 2a: active reservation within [start, stop)
+  const p2a = classifyHomeState({
+    runningTrip: null,
+    reservations,
+    trips: [],
+    actorId: 1,
+    nowIso: '2026-12-20T09:30:00+09:00',
+  });
+  assert.equal(p2a.mode, 'reservation_available');
+  assert.equal(p2a.reservation.id, 101);
+  assert.equal(p2a.badge, '이용 가능');
+  assert.equal(p2a.primaryAction, '운행 시작');
+
+  // Priority 2b: upcoming reservation today (before start)
+  const p2b = classifyHomeState({
+    runningTrip: null,
+    reservations,
+    trips: [],
+    actorId: 1,
+    nowIso: '2026-12-20T08:15:00+09:00',
+  });
+  assert.equal(p2b.mode, 'reservation_upcoming');
+  assert.equal(p2b.reservation.id, 101);
+  assert.equal(p2b.badge, '예약 시작 전');
+  assert.equal(p2b.primaryAction, '예약 상세');
+
+  // Completed reservation #101 is excluded -> falls through to upcoming #102
+  const afterDone = classifyHomeState({
+    runningTrip: null,
+    reservations,
+    trips: [{ id: 88, reservation: 101, state: 'done' }],
+    actorId: 1,
+    nowIso: '2026-12-20T10:00:00+09:00',
+  });
+  assert.equal(afterDone.mode, 'reservation_upcoming');
+  assert.equal(afterDone.reservation.id, 102);
+
+  // Priority 3: after all reservations ended -> empty
+  const p3 = classifyHomeState({
+    runningTrip: null,
+    reservations,
+    trips: [],
+    actorId: 1,
+    nowIso: '2026-12-20T17:00:00+09:00',
+  });
+  assert.equal(p3.mode, 'empty');
+  assert.equal(p3.primaryAction, '차량 예약');
+});
+
+test('U1 Vehicle availability sorting, conflict reasons, origin fallback, completion summary & live KST helpers', async () => {
+  const corporateVehicles = [
+    { id: 1, plate: '12가 3456', model: '기아 카니발', owner: null, active: 1 },
+    { id: 2, plate: '34나 7890', model: '현대 그랜저', owner: null, active: 1 },
+    { id: 3, plate: '56다 1234', model: '현대 쏘나타', owner: null, active: 1 },
+  ];
+  const users = [
+    { id: 1, name: '데모A', dept: '개발팀' },
+    { id: 2, name: '데모B', dept: '기획팀' },
+  ];
+  const reservations = [
+    {
+      id: 1,
+      vehicle: 1,
+      driver: 2,
+      start: '2026-12-20T10:00:00+09:00',
+      stop: '2026-12-20T12:00:00+09:00',
+      cancelled: 0,
+    },
+  ];
+
+  // Available vehicles sorted FIRST (id 2, 3), unavailable AFTER (id 1) with exact reason
+  const avail = buildVehicleAvailabilityList({
+    corporateVehicles,
+    reservations,
+    users,
+    start: '2026-12-20T10:00:00+09:00',
+    stop: '2026-12-20T11:00:00+09:00',
+  });
+  assert.deepEqual(
+    avail.map((v) => ({ id: v.id, available: v.available })),
+    [
+      { id: 2, available: true },
+      { id: 3, available: true },
+      { id: 1, available: false },
+    ],
+  );
+  assert.equal(avail[2].reason, '10:00–12:00 데모B 예약 충돌');
+
+  // origin/main server availability format (bookings + driver_name) maps into conflict reason
+  const serverAvail = buildVehicleAvailabilityList({
+    corporateVehicles,
+    users,
+    start: '2026-12-20T10:00:00+09:00',
+    stop: '2026-12-20T11:00:00+09:00',
+    serverAvailability: [
+      {
+        id: 1,
+        plate: '12가 3456',
+        model: '기아 카니발',
+        available: false,
+        bookings: [
+          {
+            id: 99,
+            driver: 2,
+            driver_name: '데모B',
+            start: '2026-12-20T10:00:00+09:00',
+            stop: '2026-12-20T12:00:00+09:00',
+          },
+        ],
+      },
+      { id: 2, plate: '34나 7890', model: '현대 그랜저', available: true, bookings: [] },
+    ],
+  });
+  assert.equal(serverAvail[0].id, 2);
+  assert.equal(serverAvail[0].available, true);
+  assert.equal(serverAvail[1].id, 1);
+  assert.equal(serverAvail[1].reason, '10:00–12:00 데모B 예약 충돌');
+
+  // Mock GET /reservations/availability returns same available-first contract
+  const api = createMockApi({ ocrDelayMs: 0 });
+  const mockAvail = await api.get(
+    '/reservations/availability?start=2026-12-19T10:00:00%2B09:00&stop=2026-12-19T11:00:00%2B09:00',
+  );
+  assert.equal(mockAvail.length, 3);
+  assert.equal(mockAvail[0].available, true);
+  assert.equal(mockAvail[0].id, 3);
+  assert.equal(mockAvail[1].available, false);
+  assert.match(mockAvail[1].reason, /예약 충돌/);
+
+  // Origin fallback: '사무실' when no done trips, else latest done trip's destination
+  assert.equal(resolveDefaultOrigin([], 1), '사무실');
+  assert.equal(
+    resolveDefaultOrigin(
+      [
+        { id: 1, driver: 1, state: 'done', stop: '2026-12-18T11:00:00+09:00', destination: '판교' },
+        { id: 2, driver: 1, state: 'done', stop: '2026-12-19T15:00:00+09:00', destination: '분당' },
+        { id: 3, driver: 1, state: 'running', stop: null, destination: '인천' },
+      ],
+      1,
+    ),
+    '분당',
+  );
+
+  // Completion summary & review status formatting
+  assert.deepEqual(formatReviewStatus('pending'), { label: '미확인', tone: 'info' });
+  assert.deepEqual(formatReviewStatus('checked'), { label: '확인', tone: 'success' });
+  assert.deepEqual(formatReviewStatus('attention'), { label: '재확인', tone: 'warn' });
+
+  const summary = buildCompletionSummary({
+    trip: {
+      origin: '사무실',
+      destination: '판교',
+      start: '2026-12-20T09:00:00+09:00',
+      stop: '2026-12-20T11:30:00+09:00',
+      odo1: 25086,
+      odo2: 25214,
+      km: 128,
+      review: 'pending',
+      details: { liters: 20, amount: 32000, card: 'corporate' },
+    },
+    vehicle: corporateVehicles[0],
+    project: { id: 1, name: 'AX 설비 점검' },
+  });
+  assert.equal(summary.vehicleLabel, '기아 카니발 · 12가 3456');
+  assert.equal(summary.route, '사무실 → 판교');
+  assert.equal(summary.odoRange, '25,086 km → 25,214 km');
+  assert.equal(summary.kmText, '128 km');
+  assert.equal(summary.reviewStatus.label, '미확인');
+  assert.deepEqual(summary.fuel, { liters: 20, amount: 32000, card: 'corporate' });
+
+  // Live KST helpers & safe Node fallback for resizeImageForAi
+  assert.match(todayKst(), /^\d{4}-\d{2}-\d{2}$/);
+  const lateNight = defaultReserveWindowKst(Date.parse('2026-12-20T23:15:00+09:00'));
+  assert.equal(lateNight.date, '2026-12-20');
+  assert.equal(lateNight.startTime, '20:00');
+  assert.equal(lateNight.stopTime, '22:00');
+  const earlyMorning = defaultReserveWindowKst(Date.parse('2026-12-20T06:30:00+09:00'));
+  assert.equal(earlyMorning.startTime, '09:00');
+  assert.equal(earlyMorning.stopTime, '11:00');
+  assert.equal(buildRecentMonthOptions('2026-02', 3)[2].value, '2025-12');
+  assert.equal(await resizeImageForAi(null), null);
 });
