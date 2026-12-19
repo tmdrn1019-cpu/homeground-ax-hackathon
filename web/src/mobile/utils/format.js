@@ -231,14 +231,14 @@ export function computeAllowance({ dailyRate = 10000, holidayRate = 50000, isHol
   };
 }
 
-export function findSlotConflict(reservations, { vehicle, start, stop, excludeId = null }) {
+export function findSlotConflict(reservations, { vehicle, driver, start, stop, excludeId = null }) {
   const a = Date.parse(start);
   const z = Date.parse(stop);
   if (!Number.isFinite(a) || !Number.isFinite(z) || a >= z) return null;
   return (
     reservations.find((r) => {
       if (r.cancelled) return false;
-      if (Number(r.vehicle) !== Number(vehicle)) return false;
+      if (driver != null ? Number(r.driver) !== Number(driver) : Number(r.vehicle) !== Number(vehicle)) return false;
       if (excludeId != null && Number(r.id) === Number(excludeId)) return false;
       const ra = Date.parse(r.start);
       const rz = Date.parse(r.stop);
