@@ -58,15 +58,13 @@
   font-family: inherit;
 }
 
-/* Fixed Top Header */
+/* Fixed Top Header (solid #EDF1F6, no shadow per design guide) */
 .m-header {
   flex: none;
   height: calc(56px + env(safe-area-inset-top, 0px));
   padding: env(safe-area-inset-top, 0px) 16px 0;
-  background-color: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
-  border-bottom: 1px solid rgba(191, 211, 246, 0.35);
+  background-color: var(--m-bg);
+  border-bottom: 1px solid rgba(191, 211, 246, 0.45);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -352,7 +350,7 @@
 
 .m-car-card--selected {
   background: #EAF2FD;
-  border-color: transparent;
+  border-color: var(--m-brand);
 }
 
 .m-car-card--disabled {
@@ -363,8 +361,8 @@
   width: 82px;
   height: 52px;
   border-radius: 10px;
-  background: #FFFFFF;
-  border: 1px solid rgba(191, 211, 246, 0.45);
+  background: var(--m-soft);
+  border: 1px solid rgba(191, 211, 246, 0.55);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -397,12 +395,165 @@
   font-variant-numeric: tabular-nums;
 }
 
+.m-car-sub {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--m-muted);
+  word-break: keep-all;
+  margin-top: 2px;
+}
+
+.m-car-sub--danger {
+  color: var(--m-danger-fg);
+}
+
 .m-car-badge {
   font-size: 13px;
   font-weight: 700;
   color: var(--m-brand);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+.m-car-pill {
+  padding: 4px 10px;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.m-vehicle-list,
+.m-conflict-box,
+.m-fuel-collapse {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-conflict-box .m-btn {
+  white-space: normal;
+  text-align: center;
+  line-height: 1.32;
+  padding: 10px 14px;
+}
+
+.m-fuel-collapse {
+  padding-top: 4px;
+}
+
+.m-link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--m-brand);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 6px;
+  border-radius: 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.m-link-btn:hover {
+  background: var(--m-blue-100);
+}
+
+.m-recent-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-recent-item {
+  width: 100%;
+  border: 1px solid rgba(191, 211, 246, 0.55);
+  border-radius: 12px;
+  background: rgba(245, 248, 254, 0.65);
+  padding: 11px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.m-recent-item:hover {
+  background: var(--m-blue-100);
+  border-color: var(--m-blue-200);
+}
+
+.m-recent-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.m-recent-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--m-title);
+  min-width: 0;
+}
+
+.m-recent-car {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.m-recent-sub {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--m-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.m-detail-photos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 2px;
+}
+
+.m-detail-photo-card {
+  border: 1px solid var(--m-blue-200);
+  border-radius: 12px;
+  background: var(--m-soft);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  text-align: left;
+  overflow: hidden;
+}
+
+.m-detail-photo-card img {
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 8px;
+  display: block;
+}
+
+.m-detail-photo-card span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--m-title);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .m-car-badge--muted {
@@ -1130,10 +1281,95 @@
     font-size: 20px;
   }
   .m-car-thumb {
-    width: 72px;
-    height: 46px;
+    width: 68px;
+    height: 44px;
+  }
+  .m-car-name {
+    font-size: 15px;
+  }
+  .m-row-right {
+    font-size: 13px;
+  }
+  .m-row-right--highlight {
+    font-size: 18px;
   }
   .m-cta-wrap {
     padding: 0 14px;
   }
+}
+
+.m-main > .m-selected-vehicle {
+  position: sticky;
+  top: -18px;
+  z-index: 5;
+  flex: none;
+  padding: 8px 10px;
+  border-radius: 18px;
+  background: rgba(245, 248, 254, 0.92);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 14px rgba(31, 46, 98, .12);
+}
+.m-main:has(> .m-selected-vehicle) { scroll-padding-top: 110px; }
+
+button.m-timeline-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.m-timeline-row[aria-pressed="true"] .m-timeline-track {
+  outline: 2px solid var(--m-brand);
+  outline-offset: 2px;
+}
+/* Return vehicle issue report (S17) */
+.m-issue-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.m-issue-chip {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 10px;
+  border: 1px solid rgba(20, 33, 61, 0.14);
+  background: rgba(255, 255, 255, 0.72);
+  color: #172943;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.m-issue-chip.is-active {
+  background: #003b90;
+  border-color: #003b90;
+  color: #ffffff;
+}
+
+.m-textarea {
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(20, 33, 61, 0.14);
+  background: rgba(237, 241, 246, 0.85);
+  color: #172943;
+  font: inherit;
+  font-size: 14px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+
+.m-textarea:focus {
+  border-color: #003b90;
+  background: rgba(255, 255, 255, 0.92);
 }

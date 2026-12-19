@@ -250,7 +250,11 @@ export default function App() {
     Promise.all([api.get('/users'), api.get('/health')])
       .then(([userList, healthData]) => {
         if (!active) return;
-        setUsers(Array.isArray(userList) ? userList : []);
+        const list = Array.isArray(userList) ? userList : [];
+        setUsers(list);
+        if (list.length > 0 && !list.some((u) => Number(u.id) === Number(actorId))) {
+          setActorId(list[0].id);
+        }
         setHealth(healthData);
         setLoadError(null);
       })

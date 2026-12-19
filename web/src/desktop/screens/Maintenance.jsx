@@ -4,7 +4,7 @@ import {
   useDesktop, useAsync, PageHead, Panel, DataTable, Badge, Button,
   Notice, AsyncView, Field, Input, Select, Segmented, KV, Empty,
 } from '../ui.jsx';
-import { currentOdo, errorText } from '../lib/model.mjs';
+import { errorText } from '../lib/model.mjs';
 import { km, won, num, todayKst, shiftMonth } from '../lib/format.mjs';
 import {
   MAINTENANCE_ITEMS,
@@ -13,8 +13,10 @@ import {
   buildMaintenanceAlerts,
   maintenanceProgress,
   maintenanceNoticeText,
+  mergeOverviewMaintenance,
   previewMaintenance,
   validateMaintenanceForm,
+  vehicleCurrentOdo,
 } from './ops/maintenance.mjs';
 import { VehicleHeaderCard, ProgressBar } from './ops/widgets.jsx';
 
@@ -40,16 +42,22 @@ export default function Maintenance() {
   }, [corpVehicles, corpMap, selectedVehicleId]);
 
   const state = useAsync(async () => {
-    const [records, curTrips, prevTrips] = await Promise.all([
+    const [rawRecords, overview, curTrips, prevTrips] = await Promise.all([
       api.get('/maintenance'),
+      api.get('/maintenance?format=overview').catch(() => null),
       api.get(`/trips?month=${curMonth}`),
       api.get(`/trips?month=${prevMonth}`),
     ]);
-    return { records, trips: [...curTrips, ...prevTrips] };
+    return {
+      records: mergeOverviewMaintenance(rawRecords, overview),
+      historyRecords: Array.isArray(rawRecords) ? rawRecords : [],
+      trips: [...curTrips, ...prevTrips],
+    };
   }, [api, curMonth, prevMonth]);
 
   const trips = state.data?.trips || [];
   const records = state.data?.records || [];
+  const historyRecords = state.data?.historyRecords || records;
 
   const alerts = useMemo(
     () => buildMaintenanceAlerts(records, trips, corpMap),
@@ -70,7 +78,7 @@ export default function Maintenance() {
   }, [alerts, featuredKey, highlightPair]);
 
   const selectedVehicle = selectedVehicleId != null ? corpMap.get(selectedVehicleId) : null;
-  const selectedCurrentOdo = selectedVehicleId != null ? currentOdo(trips, selectedVehicleId) : 0;
+  const selectedCurrentOdo = selectedVehicleId != null ? vehicleCurrentOdo(records, trips, selectedVehicleId) : 0;
   const selectedAlerts = useMemo(
     () => alerts.filter((a) => a.vehicle === selectedVehicleId),
     [alerts, selectedVehicleId],
@@ -80,11 +88,11 @@ export default function Maintenance() {
     [selectedAlerts],
   );
   const selectedHistory = useMemo(
-    () => records
-      .filter((r) => r.vehicle === selectedVehicleId)
+    () => historyRecords
+      .filter((r) => r.vehicle === selectedVehicleId && !r.syntheticRule)
       .slice()
       .sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')) || (b.odo - a.odo) || (b.id - a.id)),
-    [records, selectedVehicleId],
+    [historyRecords, selectedVehicleId],
   );
 
   function openCreate(vehicleId, backTo) {
@@ -166,11 +174,7 @@ export default function Maintenance() {
             ]}
           />
         )}
-      >
-        <div style={{ marginTop: 6 }}>
-          <Badge tone="info">선택 기능 · 서버 API 제안 단계</Badge>
-        </div>
-      </PageHead>
+      />
 
       <AsyncView state={state}>
         {() => {
@@ -178,6 +182,7 @@ export default function Maintenance() {
             return (
               <MaintenanceCreateForm
                 corpVehicles={corpVehicles}
+                records={records}
                 trips={trips}
                 defaultVehicleId={selectedVehicleId}
                 today={today}
@@ -346,10 +351,10 @@ export default function Maintenance() {
   );
 }
 
-function MaintenanceCreateForm({ corpVehicles, trips, defaultVehicleId, today, onCancel, onSaved }) {
+function MaintenanceCreateForm({ corpVehicles, records, trips, defaultVehicleId, today, onCancel, onSaved }) {
   const { api } = useDesktop();
   const initialVeh = defaultVehicleId ?? corpVehicles[0]?.id ?? '';
-  const initialOdo = initialVeh ? currentOdo(trips, Number(initialVeh)) : 0;
+  const initialOdo = initialVeh ? vehicleCurrentOdo(records, trips, Number(initialVeh)) : 0;
 
   const [form, setForm] = useState({
     vehicle: String(initialVeh),
@@ -373,7 +378,7 @@ function MaintenanceCreateForm({ corpVehicles, trips, defaultVehicleId, today, o
 
   function handleVehicleChange(val) {
     const vid = val ? Number(val) : null;
-    const nextOdo = vid != null ? currentOdo(trips, vid) : 0;
+    const nextOdo = vid != null ? vehicleCurrentOdo(records, trips, vid) : 0;
     setForm((f) => ({
       ...f,
       vehicle: val ?? '',

@@ -6,27 +6,50 @@ export const REVIEW = {
 };
 
 export const FLAG_LABEL = {
+  EDITED: 'AI·최종 불일치',
+  SAME_PHOTO: '동일 사진',
   ZERO: '0 km',
-  SAME_PHOTO: '사진 중복',
-  MANUAL: '수기 입력',
-  EDITED: '직원 수정',
-  GAP: '직전 반납값 불일치',
+  MANUAL: '직접 입력',
+  LOW_CONFIDENCE: 'AI 확인 필요',
+  GAP: '직전 도착 불일치',
+  ODO_GAP: '직전 도착 불일치',
+  CONTINUITY_MISMATCH: '직전 도착 불일치',
+  BIG_JUMP: '과다 주행거리',
+  LARGE_JUMP: '과다 주행거리',
+  EXIF_MISSING: 'EXIF 시각 미확인',
+  DUPLICATE_TRIP: '중복 운행',
+  REVERSED: '역전 오류',
+  ISSUE_REPORTED: '차량 이상 보고',
 };
 
+const DANGER_FLAGS = new Set(['SAME_PHOTO', 'ZERO', 'REVERSED', 'DUPLICATE_TRIP', 'ISSUE_REPORTED']);
+export function flagTone(flag) {
+  return DANGER_FLAGS.has(flag) ? 'danger' : 'warning';
+}
+
 export const ERROR_TEXT = {
+  DRIVER_BUSY: '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.',
   SLOT_TAKEN: '같은 시간에 이미 예약이 있습니다.',
   STALE: '다른 관리자가 먼저 수정했습니다. 최신 내용을 다시 불러왔습니다.',
   DUPLICATE_TRIP: '같은 시간대에 겹치는 운행이 있습니다.',
   REVERSED: '도착 값이 출발보다 작거나 도착 시각이 출발보다 이릅니다.',
   MONTH_CHANGE: '다른 달로 옮길 수 없습니다.',
   FORBIDDEN: '권한이 없습니다.',
+  UNAUTHORIZED: '사용자를 먼저 선택해 주세요.',
   NOT_FOUND: '대상을 찾을 수 없습니다.',
   BUSY: '예약이나 진행 중인 운행이 있어 삭제할 수 없습니다.',
+  VEHICLE_BUSY: '이미 운행 중인 차량입니다.',
   IN_USE: '이미 운행에 연결된 예약은 바꿀 수 없습니다.',
   TIME: '종료 시각은 시작보다 늦어야 합니다.',
   INVALID_CAR: '차량 정보를 확인해 주세요.',
+  DUPLICATE_PLATE: '이미 등록된 차량번호입니다.',
   EMPTY: '내보낼 운행이 없습니다.',
   VEHICLE_REQUIRED: '차량을 선택해 주세요.',
+  PHOTO_REQUIRED: '계기판 사진을 먼저 등록해 주세요.',
+  ACK_REQUIRED: '0 km 운행 또는 동일 사진 확인이 필요합니다.',
+  LOW_CONFIDENCE_ACK_REQUIRED: 'AI 신뢰도가 낮아 재촬영 또는 직접 확인이 필요합니다.',
+  ALREADY_SUBMITTED: '이미 경비가 등록된 운행입니다.',
+  EXPENSE_ALREADY_SUBMITTED: '이미 경비가 등록된 운행입니다.',
   TEMPLATE_MISSING: '엑셀 양식 파일이 서버에 없습니다.',
   SPLIT_PERIOD: '한 파일에 들어갈 건수를 넘었습니다. 기간을 나눠 주세요.',
   MIXED_RATES: '단가가 다른 운행이 섞여 있습니다. 기간을 나눠 주세요.',
@@ -96,8 +119,15 @@ export function conflictsFor(list, vehicle, start, stop, excludeId) {
   return activeReservations(list).filter((r) => r.vehicle === vehicle && r.id !== excludeId && overlaps(start, stop, r.start, r.stop));
 }
 
-// 같은 차량에서 같은 길이로 비는 가장 이른 시각 (요청 시작 이후, 30분 단위, 7일 안)
-export function nearestFreeSlot(list, vehicle, start, stop, excludeId) {
+export function driverConflictsFor(list, driverId, start, stop, excludeId) {
+  if (driverId == null) return [];
+  return activeReservations(list).filter(
+    (r) => Number(r.driver) === Number(driverId) && r.id !== excludeId && overlaps(start, stop, r.start, r.stop),
+  );
+}
+
+// 같은 차량(및 예약자)에서 같은 길이로 비는 가장 이른 시각 (요청 시작 이후, 30분 단위, 7일 안)
+export function nearestFreeSlot(list, vehicle, start, stop, excludeId, driverId = null) {
   const len = new Date(stop) - new Date(start);
   if (!(len > 0)) return null;
   const step = 30 * 60 * 1000;
@@ -105,7 +135,12 @@ export function nearestFreeSlot(list, vehicle, start, stop, excludeId) {
   for (let t = begin; t < begin + 7 * 864e5; t += step) {
     const a = new Date(t).toISOString();
     const z = new Date(t + len).toISOString();
-    if (!conflictsFor(list, vehicle, a, z, excludeId).length) return { start: a, stop: z };
+    if (
+      !conflictsFor(list, vehicle, a, z, excludeId).length &&
+      !driverConflictsFor(list, driverId, a, z, excludeId).length
+    ) {
+      return { start: a, stop: z };
+    }
   }
   return null;
 }

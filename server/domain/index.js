@@ -43,7 +43,14 @@ function requireNonEmptyString(value, fieldName) {
   return value.trim();
 }
 
-function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeReservationId = -1) {
+function findReservationAlternatives(
+  db,
+  vehicleId,
+  startIso,
+  stopIso,
+  excludeReservationId = -1,
+  driverId = null
+) {
   const durationMin = Math.max(30, diffMinutes(startIso, stopIso));
 
   // 1. Other active corporate vehicles free during [startIso, stopIso)
@@ -65,22 +72,35 @@ function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeRe
     )
     .all(vehicleId, stopIso, startIso);
 
-  // 2. Nearest free slot for the same vehicle on the same day or immediately after blocking slots
-  const sameVehicleBookings = db
-    .prepare(
-      `SELECT id, start, stop, driver
-       FROM reservations
-       WHERE vehicle = ?
-         AND cancelled = 0
-         AND id != ?
-         AND stop > ?
-       ORDER BY start ASC`
-    )
-    .all(vehicleId, excludeReservationId, startIso);
+  // 2. Nearest free slot where both the vehicle and (if given) the driver are free
+  const blockingBookings =
+    driverId !== null && driverId !== undefined
+      ? db
+          .prepare(
+            `SELECT id, start, stop, driver, vehicle
+             FROM reservations
+             WHERE (vehicle = ? OR driver = ?)
+               AND cancelled = 0
+               AND id != ?
+               AND stop > ?
+             ORDER BY start ASC`
+          )
+          .all(vehicleId, driverId, excludeReservationId, startIso)
+      : db
+          .prepare(
+            `SELECT id, start, stop, driver, vehicle
+             FROM reservations
+             WHERE vehicle = ?
+               AND cancelled = 0
+               AND id != ?
+               AND stop > ?
+             ORDER BY start ASC`
+          )
+          .all(vehicleId, excludeReservationId, startIso);
 
   let candidateStart = startIso;
   let candidateStop = addMinutesKst(candidateStart, durationMin);
-  for (const b of sameVehicleBookings) {
+  for (const b of blockingBookings) {
     if (b.start < candidateStop && b.stop > candidateStart) {
       candidateStart = b.stop;
       candidateStop = addMinutesKst(candidateStart, durationMin);
@@ -89,12 +109,15 @@ function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeRe
     }
   }
 
-  const conflict =
+  const rawConflict =
     db
       .prepare(
-        `SELECT r.id, r.start, r.stop, r.driver, u.name AS driver_name, u.dept AS driver_dept
+        `SELECT r.id, r.start, r.stop, r.driver, r.vehicle,
+                u.name AS driver_name, u.dept AS driver_dept,
+                v.plate AS vehicle_plate, v.model AS vehicle_model
          FROM reservations r
          JOIN users u ON u.id = r.driver
+         JOIN vehicles v ON v.id = r.vehicle
          WHERE r.vehicle = ?
            AND r.cancelled = 0
            AND r.id != ?
@@ -104,6 +127,10 @@ function findReservationAlternatives(db, vehicleId, startIso, stopIso, excludeRe
          LIMIT 1`
       )
       .get(vehicleId, excludeReservationId, stopIso, startIso) || null;
+
+  const conflict = rawConflict
+    ? { ...rawConflict, driverName: rawConflict.driver_name }
+    : null;
 
   return {
     conflict,
@@ -442,6 +469,40 @@ export function createRouter({ db, providers }) {
       const project = db.prepare('SELECT id FROM projects WHERE id = ? AND active = 1').get(projectId);
       assertCond(project, 404, 'PROJECT_NOT_FOUND', '프로젝트를 찾을 수 없습니다.');
 
+      const driverOverlap = db.prepare(
+        `SELECT r.id, r.start, r.stop, r.driver, r.vehicle,
+                u.name AS driver_name, u.dept AS driver_dept,
+                v.plate AS vehicle_plate, v.model AS vehicle_model
+         FROM reservations r
+         JOIN users u ON u.id = r.driver
+         JOIN vehicles v ON v.id = r.vehicle
+         WHERE r.cancelled = 0 AND r.driver = ?
+           AND r.start < ? AND r.stop > ? AND r.id != ?
+         ORDER BY r.start ASC
+         LIMIT 1`
+      ).get(driverId, stopIso, startIso, reservationId ?? -1);
+      if (driverOverlap) {
+        const alternatives = findReservationAlternatives(
+          db,
+          vehicleId,
+          startIso,
+          stopIso,
+          reservationId ?? -1,
+          driverId
+        );
+        const conflict = { ...driverOverlap, driverName: driverOverlap.driver_name };
+        throw new AppError(409, 'DRIVER_BUSY', '이미 예약한 시간입니다. 다른 시간대를 선택해 주세요.', {
+          alternatives: {
+            conflict,
+            nearestSlot: alternatives.nearestSlot,
+            otherVehicles: [],
+          },
+          conflict,
+          alternativeSlot: alternatives.nearestSlot,
+          alternativeVehicles: [],
+        });
+      }
+
       const overlap = db
         .prepare(
           `SELECT id FROM reservations
@@ -455,7 +516,14 @@ export function createRouter({ db, providers }) {
         .get(vehicleId, stopIso, startIso, reservationId ?? -1);
 
       if (overlap) {
-        const alternatives = findReservationAlternatives(db, vehicleId, startIso, stopIso, reservationId ?? -1);
+        const alternatives = findReservationAlternatives(
+          db,
+          vehicleId,
+          startIso,
+          stopIso,
+          reservationId ?? -1,
+          driverId
+        );
         throw new AppError(409, 'SLOT_TAKEN', '선택한 시간대에 이미 다른 예약이 있습니다.', {
           alternatives,
           conflict: alternatives.conflict,
@@ -704,6 +772,7 @@ export function createRouter({ db, providers }) {
     const body = req.body || {};
     const startIso = toKstIso(body.at, 'at');
     const odo = parseOdo(body.odo, 'odo');
+    const manualConfirmed = Boolean(body.manualConfirmed || body.acknowledge);
     const now = nowKst();
 
     withTransaction(db, () => {
@@ -712,6 +781,20 @@ export function createRouter({ db, providers }) {
 
       const startPhoto = getLatestActivePhoto(db, id, 'start');
       assertCond(startPhoto, 422, 'PHOTO_REQUIRED', '출발 계기판 사진을 먼저 등록해 주세요.');
+
+      if (
+        startPhoto.first_odo !== null &&
+        startPhoto.confidence !== null &&
+        Number(startPhoto.confidence) < 0.8 &&
+        !manualConfirmed
+      ) {
+        throw new AppError(
+          422,
+          'LOW_CONFIDENCE_ACK_REQUIRED',
+          'AI 인식 신뢰도가 낮습니다. 계기판을 재촬영하거나 누적거리를 직접 입력·확인해 주세요.',
+          { confidence: Number(startPhoto.confidence), first_odo: Number(startPhoto.first_odo) }
+        );
+      }
 
       const busyVehicle = db
         .prepare("SELECT id FROM trips WHERE vehicle = ? AND state = 'running' AND id != ?")
@@ -746,6 +829,9 @@ export function createRouter({ db, providers }) {
     const stopIso = toKstIso(body.at, 'at');
     const odo2 = parseOdo(body.odo, 'odo');
     const acknowledge = Boolean(body.acknowledge);
+    const manualConfirmed = Boolean(body.manualConfirmed || body.acknowledge);
+    const rawIssue = body.issueReport ?? body.issue_report ?? '';
+    const issueReport = typeof rawIssue === 'string' ? rawIssue.trim().slice(0, 1000) : '';
     const now = nowKst();
 
     withTransaction(db, () => {
@@ -770,7 +856,21 @@ export function createRouter({ db, providers }) {
         });
       }
 
-      const { flags } = validateTripCompletion(db, t, t.start, stopIso, t.odo1, odo2);
+      const tripWithIssue = { ...t, issue_report: issueReport || t.issue_report || '' };
+      const { flags, endPhoto } = validateTripCompletion(db, tripWithIssue, t.start, stopIso, t.odo1, odo2);
+      if (
+        endPhoto.first_odo !== null &&
+        endPhoto.confidence !== null &&
+        Number(endPhoto.confidence) < 0.8 &&
+        !manualConfirmed
+      ) {
+        throw new AppError(
+          422,
+          'LOW_CONFIDENCE_ACK_REQUIRED',
+          'AI 인식 신뢰도가 낮습니다. 계기판을 재촬영하거나 누적거리를 직접 입력·확인해 주세요.',
+          { confidence: Number(endPhoto.confidence), first_odo: Number(endPhoto.first_odo), flags }
+        );
+      }
       const needsAck = flags.includes('ZERO') || flags.includes('SAME_PHOTO');
       if (needsAck && !acknowledge) {
         throw new AppError(422, 'ACK_REQUIRED', '0 km 운행 또는 동일 사진이 감지되었습니다. 확인 후 다시 제출해 주세요.', {
@@ -785,9 +885,9 @@ export function createRouter({ db, providers }) {
 
       db.prepare(
         `UPDATE trips
-         SET stop = ?, odo2 = ?, destination = ?, flags = ?, state = 'done', version = version + 1, updated_at = ?
+         SET stop = ?, odo2 = ?, destination = ?, issue_report = ?, flags = ?, state = 'done', version = version + 1, updated_at = ?
          WHERE id = ?`
-      ).run(stopIso, odo2, destination, flags.join(','), now, id);
+      ).run(stopIso, odo2, destination, tripWithIssue.issue_report, flags.join(','), now, id);
     });
 
     res.json(getTripDetail(db, actor, id));

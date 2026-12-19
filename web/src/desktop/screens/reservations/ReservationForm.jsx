@@ -9,9 +9,12 @@ import {
   TIME_OPTIONS,
   computeConflictInfo,
   formatConflictMessage,
+  formatDriverConflictMessage,
   formatDuration,
   formatTimeOnlyRange,
+  resolveServerConflict,
   toFormParts,
+  toKstIso,
   validateReservationForm,
 } from './logic.mjs';
 
@@ -51,19 +54,27 @@ export default function ReservationForm({
   useEffect(() => {
     setServerConflict(null);
     setServerError(null);
-  }, [form.vehicle, form.startDate, form.startTime, form.stopDate, form.stopTime, editing?.id]);
+  }, [form.driver, form.vehicle, form.startDate, form.startTime, form.stopDate, form.stopTime, editing?.id]);
 
+  useEffect(() => {
+    if (!form.vehicle && corporateList.length > 0) {
+      setForm((prev) => (prev.vehicle ? prev : { ...prev, vehicle: corporateList[0].id }));
+    }
+  }, [corporateList, form.vehicle, setForm]);
+
+  const driverId = isAdmin ? form.driver : actor?.id;
   const liveConflict = useMemo(
     () => computeConflictInfo(reservations, corporateList, {
       vehicleId: form.vehicle ? Number(form.vehicle) : null,
+      driverId: driverId ? Number(driverId) : null,
       startIso: validation.startIso,
       stopIso: validation.stopIso,
       excludeId: editing?.id ?? null,
     }),
-    [reservations, corporateList, form.vehicle, validation.startIso, validation.stopIso, editing?.id],
+    [reservations, corporateList, form.vehicle, driverId, validation.startIso, validation.stopIso, editing?.id],
   );
 
-  const activeConflict = serverConflict || (liveConflict.conflicts.length > 0 ? liveConflict : null);
+  const activeConflict = serverConflict || (liveConflict.kind ? liveConflict : null);
 
   function updateField(patch) {
     setForm((prev) => ({ ...prev, ...patch }));
@@ -96,20 +107,16 @@ export default function ReservationForm({
       toast(editing ? '예약을 변경했습니다.' : '예약을 등록했습니다.', 'success');
       await onSaved?.(res, nextForm);
     } catch (e) {
-      if (e.status === 409 && e.detail === 'SLOT_TAKEN') {
+      const errCode = e?.code || e?.detail;
+      if (e.status === 409 && (errCode === 'SLOT_TAKEN' || errCode === 'DRIVER_BUSY')) {
         const fresh = (await onReloadReservations?.()) || reservations;
-        const info = computeConflictInfo(fresh, corporateList, {
+        setServerConflict(resolveServerConflict(e, fresh, corporateList, {
           vehicleId: Number(nextForm.vehicle),
+          driverId: payload.driver ?? actor?.id ?? null,
           startIso: v.startIso,
           stopIso: v.stopIso,
           excludeId: editing?.id ?? null,
-        });
-        setServerConflict({
-          conflicts: info.conflicts,
-          nearestSlot: info.nearestSlot,
-          altVehicles: info.altVehicles,
-          fromServer: true,
-        });
+        }));
       } else {
         setServerError(e);
       }
@@ -270,9 +277,11 @@ export default function ReservationForm({
     </span>
   ) : null;
 
-  const conflictMessage = activeConflict
-    ? `${formatConflictMessage(activeConflict.conflicts, userMap, validation.startIso)}${editing ? ' 기존 예약은 유지됩니다.' : ''}`
-    : '';
+  const conflictMessage = activeConflict?.kind === 'driver'
+    ? `${formatDriverConflictMessage(activeConflict.driverConflicts, vehicleMap, validation.startIso)}${editing ? ' 기존 예약은 유지됩니다.' : ''}`
+    : activeConflict
+      ? `${formatConflictMessage(activeConflict.conflicts, userMap, validation.startIso)}${editing ? ' 기존 예약은 유지됩니다.' : ''}`
+      : '';
 
   const alternativeButtons = activeConflict && (activeConflict.nearestSlot || activeConflict.altVehicles.length > 0) ? (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

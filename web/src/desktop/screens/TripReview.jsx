@@ -5,10 +5,10 @@ import {
   useDesktop, useAsync, PageHead, Panel, Button, Badge, KV,
   Notice, Photo, PhotoCompare, Modal, Field, Input, AsyncView,
 } from '../ui.jsx';
-import { FLAG_LABEL, REVIEW, claimOf, errorText, flagsOf, isPersonalTrip, parseDetails } from '../lib/model.mjs';
+import { FLAG_LABEL, REVIEW, claimOf, errorText, flagTone, flagsOf, isPersonalTrip, parseDetails } from '../lib/model.mjs';
 import { fmtDateTime, fmtTime, km, monthKey, monthsBetween, shiftMonth, todayKst, won } from '../lib/format.mjs';
 import {
-  buildTripsQuery, continuityComparison, filterAndSortTrips, findNextReviewTripId,
+  buildTripWarningNotices, buildTripsQuery, continuityComparison, filterAndSortTrips, findNextReviewTripId,
   findPreviousTrip, latestPhoto, loadTripFilter, mergeUniqueTrips, odoDiffMessage, routeText,
 } from './trips/logic.mjs';
 import { EditHistoryList, EditTripModal } from './trips/EditTripModal.jsx';
@@ -69,7 +69,12 @@ export default function TripReview({ params }) {
 
   const startDiffMsg = useMemo(() => odoDiffMessage('출발', startPhoto?.first_odo, trip?.odo1), [startPhoto, trip]);
   const endDiffMsg = useMemo(() => odoDiffMessage('도착', endPhoto?.first_odo, trip?.odo2), [endPhoto, trip]);
-  const continuity = useMemo(() => continuityComparison(prevTrip, trip?.odo1), [prevTrip, trip]);
+  const effectivePrevTrip = prevTrip || (trip?.prev_arrival_odo != null ? { odo2: Number(trip.prev_arrival_odo) } : null);
+  const continuity = useMemo(() => continuityComparison(effectivePrevTrip, trip?.odo1), [effectivePrevTrip, trip]);
+  const warningNotices = useMemo(
+    () => buildTripWarningNotices({ trip, flags, startPhoto, endPhoto, continuity }),
+    [trip, flags, startPhoto, endPhoto, continuity],
+  );
   const claim = useMemo(() => (trip && isPersonal ? claimOf(trip, rate) : null), [trip, isPersonal, rate]);
 
   const driver = trip ? userMap.get(trip.driver) : null;
@@ -183,8 +188,17 @@ export default function TripReview({ params }) {
     ? (isPersonal ? '개인차량 증빙 재확인' : `운행 검증 · ${driver?.name || `#${trip.driver}`}`)
     : '운행 검증';
 
-  const sameOrZeroWarning = flags.includes('SAME_PHOTO') || (isPersonal && flags.includes('ZERO'));
-  const zeroOnlyWarning = !sameOrZeroWarning && flags.includes('ZERO');
+  const renderFirstOdo = (photo) => {
+    if (photo?.first_odo == null) return <Badge tone="warning">직접 입력</Badge>;
+    const lowConf = typeof photo.confidence === 'number' && photo.confidence < 0.8;
+    if (!lowConf) return km(photo.first_odo);
+    return (
+      <span className="dk-badges">
+        <span>{km(photo.first_odo)}</span>
+        <Badge tone="warning">신뢰도 {Math.round(photo.confidence * 100)}%</Badge>
+      </span>
+    );
+  };
 
   const topActions = (
     <>
@@ -222,7 +236,7 @@ export default function TripReview({ params }) {
             <Badge tone={isPersonal ? 'neutral' : 'info'}>{isPersonal ? '개인차량' : '법인차량'}</Badge>
             <Badge tone={REVIEW[trip.review]?.tone || 'neutral'}>{REVIEW[trip.review]?.label || trip.review}</Badge>
             {flags.map((f) => (
-              <Badge key={f} tone={f === 'SAME_PHOTO' || f === 'ZERO' ? 'danger' : 'warning'}>
+              <Badge key={f} tone={flagTone(f)}>
                 {FLAG_LABEL[f] || f}
               </Badge>
             ))}
@@ -238,17 +252,17 @@ export default function TripReview({ params }) {
             {/* S34 개인차량 증빙 재확인 레이아웃: 상단 요약 + 중단 출발/도착 사진 + 하단 버튼 바 */}
             <Panel>
               <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-                {sameOrZeroWarning && (
-                  <Notice tone="warning">같은 사진이 두 번 등록됐습니다. 0 km가 맞는지 확인하세요.</Notice>
-                )}
-                {continuity.status === 'mismatch' && (
-                  <Notice tone="warning">
-                    직전 반납 누적거리({km(continuity.prevOdo)})와 출발 누적거리({km(trip.odo1)})가 {continuity.text.split('· ')[1]}입니다.
+                {String(trip.issue_report || '').trim() && (
+                  <Notice tone="danger">
+                    <strong>반납 시 보고된 차량 문제사항:</strong> {trip.issue_report}
                   </Notice>
                 )}
+                {warningNotices.map((n) => (
+                  <Notice key={n.key} tone={n.tone}>{n.text}</Notice>
+                ))}
                 <KV
                   items={[
-                    ['최초 인식 · 출발 / 도착', `${startPhoto?.first_odo != null ? km(startPhoto.first_odo) : '수기 입력'} / ${endPhoto?.first_odo != null ? km(endPhoto.first_odo) : '수기 입력'}`, 'doc'],
+                    ['최초 인식 · 출발 / 도착', `${startPhoto?.first_odo != null ? km(startPhoto.first_odo) : '직접 입력'} / ${endPhoto?.first_odo != null ? km(endPhoto.first_odo) : '직접 입력'}`, 'doc'],
                     ['최종 입력 · 출발 / 도착', `${km(trip.odo1)} / ${km(trip.odo2)}`, 'doc'],
                     ['운행거리', km(trip.km), 'gauge', true],
                     ['업무 문서번호', details.document || '-', 'doc'],
@@ -270,7 +284,7 @@ export default function TripReview({ params }) {
                     items={[
                       ['촬영 시각', startPhoto?.captured ? fmtDateTime(startPhoto.captured) : <Badge tone="warning">미확인</Badge>, 'clock'],
                       ['업로드', startPhoto?.uploaded ? fmtDateTime(startPhoto.uploaded) : '-', 'doc'],
-                      ['AI 최초 인식', startPhoto?.first_odo != null ? km(startPhoto.first_odo) : <Badge tone="warning">수기 입력</Badge>, 'doc'],
+                      ['AI 최초 인식', renderFirstOdo(startPhoto), 'doc'],
                       [startDiffMsg ? '직원 수정값' : '직원 확인값', km(trip.odo1), 'users'],
                     ]}
                   />
@@ -285,7 +299,7 @@ export default function TripReview({ params }) {
                     items={[
                       ['촬영 시각', endPhoto?.captured ? fmtDateTime(endPhoto.captured) : <Badge tone="warning">미확인</Badge>, 'clock'],
                       ['업로드', endPhoto?.uploaded ? fmtDateTime(endPhoto.uploaded) : '-', 'doc'],
-                      ['AI 최초 인식', endPhoto?.first_odo != null ? km(endPhoto.first_odo) : <Badge tone="warning">수기 입력</Badge>, 'doc'],
+                      ['AI 최초 인식', renderFirstOdo(endPhoto), 'doc'],
                       [endDiffMsg ? '직원 수정값' : '직원 확인값', km(trip.odo2), 'users'],
                     ]}
                   />
@@ -318,17 +332,14 @@ export default function TripReview({ params }) {
         ) : (
           <>
             {/* S32 법인차량 운행 검증 레이아웃: 상단 출발/도착 2패널 + 하단 정보·버튼 바 */}
-            {sameOrZeroWarning && (
-              <Notice tone="danger">같은 사진이 두 번 등록됐습니다. 0 km가 맞는지 확인하세요.</Notice>
-            )}
-            {zeroOnlyWarning && (
-              <Notice tone="warning">운행거리가 0 km입니다. 출발·도착 계기판을 확인하세요.</Notice>
-            )}
-            {continuity.status === 'mismatch' && (
-              <Notice tone="warning">
-                직전 반납 누적거리({km(continuity.prevOdo)})와 출발 누적거리({km(trip.odo1)})가 {continuity.text.split('· ')[1]}입니다.
+            {String(trip.issue_report || '').trim() && (
+              <Notice tone="danger">
+                <strong>반납 시 보고된 차량 문제사항:</strong> {trip.issue_report}
               </Notice>
             )}
+            {warningNotices.map((n) => (
+              <Notice key={n.key} tone={n.tone}>{n.text}</Notice>
+            ))}
 
             <div className="dk-grid dk-grid-2">
               <Panel
@@ -340,7 +351,7 @@ export default function TripReview({ params }) {
                   <Photo id={startPhoto?.id ?? null} alt="출발 계기판 사진" onOpen={() => setCompareOpen(true)} />
                   <KV
                     items={[
-                      ['AI 최초 인식', startPhoto?.first_odo != null ? km(startPhoto.first_odo) : <Badge tone="warning">수기 입력</Badge>, 'doc'],
+                      ['AI 최초 인식', renderFirstOdo(startPhoto), 'doc'],
                       [startDiffMsg ? '직원 수정값' : '직원 확인값', km(trip.odo1), 'users'],
                     ]}
                   />
@@ -357,7 +368,7 @@ export default function TripReview({ params }) {
                   <Photo id={endPhoto?.id ?? null} alt="도착 계기판 사진" onOpen={() => setCompareOpen(true)} />
                   <KV
                     items={[
-                      ['AI 최초 인식', endPhoto?.first_odo != null ? km(endPhoto.first_odo) : <Badge tone="warning">수기 입력</Badge>, 'doc'],
+                      ['AI 최초 인식', renderFirstOdo(endPhoto), 'doc'],
                       [endDiffMsg ? '직원 수정값' : '직원 확인값', km(trip.odo2), 'users'],
                     ]}
                   />
@@ -382,6 +393,11 @@ export default function TripReview({ params }) {
                           ? `${details.liters ?? '-'} L / ${won(details.amount)}`
                           : '없음',
                         'fuel',
+                      ],
+                      String(trip.issue_report || '').trim() && [
+                        '반납 시 문제사항',
+                        <span style={{ color: '#B42318', fontWeight: 700 }}>{trip.issue_report}</span>,
+                        'doc',
                       ],
                     ]}
                   />

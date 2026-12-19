@@ -205,10 +205,28 @@ export function createRouter({ db, ocr, uploadDir = process.env.UPLOAD_DIR || 'u
         .get(photoId);
     });
 
+    const LOW_CONFIDENCE_THRESHOLD = 0.8;
+    const isLowConfidence =
+      kind !== 'receipt' &&
+      savedPhoto.first_odo !== null &&
+      savedPhoto.confidence !== null &&
+      Number(savedPhoto.confidence) < LOW_CONFIDENCE_THRESHOLD;
+    const needsManualOrRetake = kind !== 'receipt' && (savedPhoto.first_odo === null || isLowConfidence);
+
     res.json({
       ...savedPhoto,
       captured_status: trip.is_personal ? (savedPhoto.captured ? 'verified' : '미확인') : null,
-      status: kind === 'receipt' ? (ocrResult.readable ? 'ok' : 'manual_required') : (savedPhoto.first_odo !== null ? 'ok' : '확인 필요'),
+      status:
+        kind === 'receipt'
+          ? ocrResult.readable
+            ? 'ok'
+            : 'manual_required'
+          : needsManualOrRetake
+            ? '확인 필요'
+            : 'ok',
+      low_confidence: isLowConfidence,
+      needs_manual_or_retake: needsManualOrRetake,
+      confidence_threshold: LOW_CONFIDENCE_THRESHOLD,
       stale: isStaleRetake,
       url: `/api/photos/${savedPhoto.id}`,
       ocr: ocrResult,

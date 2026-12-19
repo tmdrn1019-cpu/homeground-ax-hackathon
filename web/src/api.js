@@ -60,6 +60,7 @@ export function createDrive(initialUserId = 1, base = DEFAULT_BASE) {
   return {
     call,
     setUserId,
+    setUser: setUserId,
     getUserId,
     getBaseUrl,
     get: (path) => call('GET', path),

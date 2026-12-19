@@ -11,7 +11,6 @@ import {
   SendIcon,
   UserIcon,
   UsersIcon,
-  WalletIcon,
   WrenchIcon,
 } from '../components/Icons.jsx';
 import {
@@ -27,10 +26,14 @@ import {
 import { VehicleCard } from '../components/Visuals.jsx';
 import {
   findSlotConflict,
+  formatDateDot,
   formatDateKorean,
+  formatDateTimeCompact,
   formatKm,
   formatNumber,
+  formatReviewStatus,
   formatTimeHHMM,
+  nowKstIso,
 } from '../utils/format.js';
 
 // S01 직원 선택
@@ -92,105 +95,205 @@ export function ScreenS01({ c }) {
   };
 }
 
-// S02 오늘의 운행 (홈 화면 + 진행 중 운행 복구)
+// S02 오늘의 운행 (상태 기반 홈 화면 — Socar 흐름)
 export function ScreenS02({ c }) {
-  const res = c.myTodayReservation;
-  const resVehicle = res ? c.vehicleById(res.vehicle) : c.corporateVehicles[0];
-  const resProject = res ? c.projectById(res.project) : null;
-  const running = c.runningTrip;
-  const runningVehicle = running ? c.vehicleById(running.vehicleId ?? running.vehicle) : null;
+  const state = c.homeState;
+
+  if (state.mode === 'running') {
+    const running = state.trip;
+    const runningVehicle = c.vehicleById(running.vehicleId ?? running.vehicle);
+    const runningProject = c.projectById(running.projectId ?? running.project);
+    const startAt = running.startAt || running.start;
+
+    return {
+      content: (
+        <>
+          <PageTitle icon={<SendIcon size={24} />} title="오늘의 운행" />
+
+          <GlassPanel className="m-running-card">
+            <SectionHeading
+              icon={<SendIcon size={17} />}
+              title="현재 운행 중인 차량"
+              right={<StatusPill tone="info">운행 중</StatusPill>}
+            />
+            <VehicleCard vehicle={runningVehicle} badge={runningVehicle?.owner ? '개인차량' : '법인차량'} />
+            <InfoRow
+              icon={<ClockIcon size={17} />}
+              label="출발 시각"
+              value={formatDateTimeCompact(startAt)}
+            />
+            <InfoRow
+              icon={<FolderIcon size={17} />}
+              label="프로젝트"
+              value={runningProject?.name || '-'}
+            />
+            <InfoRow
+              icon={<PinIcon size={17} />}
+              label="목적지"
+              value={running.destination || '-'}
+            />
+            <InfoRow
+              icon={<GaugeIcon size={17} />}
+              label="출발 시 주행거리"
+              value={formatKm(running.odo1)}
+              highlight
+            />
+            <button type="button" className="m-btn m-btn--secondary" onClick={() => c.go('S15')}>
+              운행 상세
+            </button>
+          </GlassPanel>
+        </>
+      ),
+      cta: {
+        label: '도착하기',
+        onClick: c.openArrivalFromHome,
+      },
+    };
+  }
+
+  if (state.mode === 'reservation_available' || state.mode === 'reservation_upcoming') {
+    const res = state.reservation;
+    const isAvailable = state.mode === 'reservation_available';
+    const resVehicle = c.vehicleById(res.vehicle) || c.corporateVehicles[0];
+    const resProject = c.projectById(res.project);
+
+    return {
+      content: (
+        <>
+          <PageTitle icon={<SendIcon size={24} />} title="오늘의 운행" />
+
+          <GlassPanel>
+            <SectionHeading
+              icon={<CalendarIcon size={17} />}
+              title={isAvailable ? '지금 이용 가능한 예약' : '오늘 예정된 예약'}
+              right={
+                <StatusPill tone={isAvailable ? 'success' : 'info'}>
+                  {isAvailable ? '이용 가능' : '예약 시작 전'}
+                </StatusPill>
+              }
+            />
+            <VehicleCard vehicle={resVehicle} badge="법인차량" />
+            <InfoRow
+              icon={<CalendarIcon size={17} />}
+              label="예약일"
+              value={formatDateKorean(res.start)}
+            />
+            <InfoRow
+              icon={<ClockIcon size={17} />}
+              label="예약 시간"
+              value={`${formatTimeHHMM(res.start)} – ${formatTimeHHMM(res.stop)}`}
+              highlight={isAvailable}
+            />
+            <InfoRow
+              icon={<FolderIcon size={17} />}
+              label="프로젝트"
+              value={resProject?.name || '-'}
+            />
+            <InfoRow
+              icon={<PinIcon size={17} />}
+              label="목적지"
+              value={res.destination || '-'}
+            />
+          </GlassPanel>
+        </>
+      ),
+      cta: isAvailable
+        ? { label: '운행 시작', onClick: () => c.startFromReservation(res) }
+        : { label: '예약 상세', onClick: () => c.openReservationDetail(res) },
+    };
+  }
+
+  // Priority 3: 예약과 운행이 없을 때
+  const suggestion = c.recentSuggestion;
+  const recentTrips = c.recentCompletedTrips || [];
 
   return {
     content: (
       <>
         <PageTitle icon={<SendIcon size={24} />} title="오늘의 운행" />
 
-        {running && (
-          <GlassPanel className="m-running-card">
+        <GlassPanel>
+          <SectionHeading icon={<CalendarIcon size={17} />} title="예약된 운행이 없습니다" />
+          <p className="m-helper">법인차량을 예약하거나 바로 운행을 등록할 수 있습니다.</p>
+          <button
+            type="button"
+            className="m-btn m-btn--secondary"
+            onClick={() => c.startQuickTrip()}
+          >
+            바로 운행 등록
+          </button>
+        </GlassPanel>
+
+        {suggestion?.vehicle && (
+          <GlassPanel className="m-panel--compact">
             <SectionHeading
-              icon={<SendIcon size={17} />}
-              title="진행 중인 운행이 있습니다"
-              right={<StatusPill tone="info">운행 중</StatusPill>}
-            />
-            <InfoRow
               icon={<CarIcon size={17} />}
-              label={runningVehicle ? `${runningVehicle.model} · ${runningVehicle.plate}` : '운행 차량'}
-              value={formatKm(running.odo1)}
+              title="최근 사용 제안"
+              right={<StatusPill tone="neutral">1탭 시작</StatusPill>}
             />
-            <InfoRow
-              icon={<PinIcon size={17} />}
-              label="운행 경로"
-              value={`${running.origin || '본사'} → ${running.destination || '판교'}`}
+            <VehicleCard
+              vehicle={suggestion.vehicle}
+              badge={suggestion.vehicle.owner ? '개인차량' : '법인차량'}
+              subtitle={suggestion.project ? `프로젝트 · ${suggestion.project.name}` : undefined}
+              onClick={() => c.startQuickTrip(suggestion.vehicle.id, suggestion.project?.id ?? null)}
             />
-            <button type="button" className="m-btn m-btn--secondary" onClick={() => c.go('S15')}>
-              운행 화면으로 복귀
-            </button>
           </GlassPanel>
         )}
 
-        <GlassPanel>
-          {res ? (
-            <>
-              <VehicleCard vehicle={resVehicle} badge="법인차량" />
-              <InfoRow
-                icon={<DocIcon size={17} />}
-                label={formatDateKorean(res.start)}
-                pill="예약 확정"
-              />
-              <InfoRow
-                icon={<ClockIcon size={17} />}
-                label="이용 시간"
-                value={`${formatTimeHHMM(res.start)} – ${formatTimeHHMM(res.stop)}`}
-              />
-              <InfoRow icon={<PinIcon size={17} />} label="목적지" value={res.destination || '판교'} />
-              <InfoRow
-                icon={<FolderIcon size={17} />}
-                label="프로젝트"
-                value={resProject?.name || 'AX 설비 점검'}
-              />
-            </>
+        <GlassPanel className="m-panel--compact">
+          <SectionHeading
+            icon={<DocIcon size={17} />}
+            title="최근 운행 기록"
+            right={
+              recentTrips.length > 0 ? (
+                <button
+                  type="button"
+                  className="m-link-btn"
+                  onClick={() => c.openHistory(c.historyMonth)}
+                >
+                  전체 보기
+                </button>
+              ) : null
+            }
+          />
+          {recentTrips.length === 0 ? (
+            <p className="m-helper" style={{ textAlign: 'center', padding: '12px 0' }}>
+              완료된 운행 기록이 없습니다.
+            </p>
           ) : (
-            <>
-              <SectionHeading icon={<CalendarIcon size={17} />} title="오늘 예정된 예약이 없습니다" />
-              <p className="m-helper">법인차량을 예약하거나 바로 차량을 선택해 운행을 시작할 수 있습니다.</p>
-            </>
+            <div className="m-recent-list">
+              {recentTrips.map((t) => {
+                const car = c.vehicleById(t.vehicle);
+                const review = formatReviewStatus(t.review);
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className="m-recent-item"
+                    onClick={() => c.openTripDetail(t)}
+                  >
+                    <span className="m-recent-main">
+                      <span className="m-recent-top">
+                        <span>{formatDateDot(t.start)}</span>
+                        <span className="m-recent-car">{car ? `${car.model} · ${car.plate}` : '운행 차량'}</span>
+                      </span>
+                      <span className="m-recent-sub">
+                        {t.destination || '-'} · {formatKm(t.km ?? 0)}
+                      </span>
+                    </span>
+                    <StatusPill tone={review.tone}>{review.label}</StatusPill>
+                  </button>
+                );
+              })}
+            </div>
           )}
-        </GlassPanel>
-
-        <GlassPanel>
-          <SectionHeading icon={<DocIcon size={17} />} title="바로가기" />
-          <InfoRow
-            icon={<CalendarIcon size={17} />}
-            label="내 예약 관리"
-            arrow
-            onClick={() => c.go('S07')}
-          />
-          <InfoRow
-            icon={<CarIcon size={17} />}
-            label="법인차량 예약"
-            arrow
-            onClick={() => c.go('S05')}
-          />
-          <InfoRow
-            icon={<CarIcon size={17} />}
-            label="개인차량 운행"
-            arrow
-            onClick={() => c.go('S04')}
-          />
-          <InfoRow
-            icon={<WalletIcon size={17} />}
-            label="개인 경비 내역"
-            arrow
-            onClick={() => c.openHistory('2026-12')}
-          />
         </GlassPanel>
       </>
     ),
-    cta: running
-      ? { label: '운행 중인 기록 이어가기', onClick: () => c.go('S15') }
-      : res
-        ? { label: '예약 차량으로 운행 시작', onClick: () => c.startFromReservation(res) }
-        : { label: '차량 선택하고 운행 시작', onClick: () => c.go('S03') },
+    cta: {
+      label: '차량 예약',
+      onClick: () => c.go('S05'),
+    },
   };
 }
 
@@ -198,12 +301,37 @@ export function ScreenS02({ c }) {
 export function ScreenS03({ c }) {
   const myRes = c.myTodayReservation;
   const reservedVehicle = myRes ? c.vehicleById(myRes.vehicle) : c.corporateVehicles[0];
-  const otherVehicles = c.corporateVehicles.filter((v) => !reservedVehicle || v.id !== reservedVehicle.id);
+  function selectCar(id) {
+    c.setSelectedVehicleId(id);
+    c.setReserveForm(prev => ({ ...prev, vehicleId: id }));
+    c.setReserveConflict(null);
+    c.setVehicleBusyNotice(null);
+  }
   const selectedCar = c.vehicleById(c.selectedVehicleId) || reservedVehicle;
   const selectedShort = selectedCar?.shortModel || selectedCar?.model?.split(' ').slice(-1)[0] || '차량';
 
-  const nowStart = myRes?.start || '2026-12-19T10:00:00+09:00';
-  const nowStop = myRes?.stop || '2026-12-19T11:00:00+09:00';
+  const nowStart = myRes?.start || c.nowIso || nowKstIso();
+  const nowStop =
+    myRes?.stop || nowKstIso((Date.parse(nowStart) || Date.now()) + 60 * 60 * 1000);
+
+  function handleBusyVehicleClick(v, busyBooking) {
+    const driverName = c.userById(busyBooking.driver)?.name || '다른 직원';
+    const altFree = c.corporateVehicles.find(
+      (other) =>
+        other.id !== v.id &&
+        !findSlotConflict(c.reservations, {
+          vehicle: other.id,
+          start: nowStart,
+          stop: nowStop,
+          excludeId: myRes?.id,
+        }),
+    );
+    c.setVehicleBusyNotice({
+      vehicle: v,
+      message: `${v.shortModel || v.model} (${v.plate})은 ${formatTimeHHMM(busyBooking.start)}–${formatTimeHHMM(busyBooking.stop)}에 ${driverName} 님이 예약 중입니다.`,
+      alternativeVehicle: altFree || null,
+    });
+  }
 
   return {
     content: (
@@ -223,17 +351,22 @@ export function ScreenS03({ c }) {
             }}
           />
 
-          <SectionHeading
-            icon={<CarIcon size={17} />}
-            title={myRes ? '예약 차량' : '최근 이용 차량'}
-          />
+        </GlassPanel>
 
+        {selectedCar && (
+          <div className="m-selected-vehicle" role="status" aria-atomic="true">
+            <VehicleCard vehicle={selectedCar} selected badge="선택됨" />
+          </div>
+        )}
+
+        <GlassPanel>
+          <SectionHeading icon={<CarIcon size={17} />} title="법인차량 목록" />
           {reservedVehicle && (
-            <VehicleCard
-              vehicle={reservedVehicle}
-              badge={Number(c.selectedVehicleId) === Number(reservedVehicle.id) ? '선택됨' : '선택'}
-              selected={Number(c.selectedVehicleId) === Number(reservedVehicle.id)}
-              onClick={() => c.setSelectedVehicleId(reservedVehicle.id)}
+            <InfoRow
+              icon={<CarIcon size={17} />}
+              label={`${reservedVehicle.model} · ${reservedVehicle.plate}`}
+              pill={myRes ? '내 예약' : '최근 이용'}
+              onClick={() => selectCar(reservedVehicle.id)}
             />
           )}
 
@@ -251,12 +384,41 @@ export function ScreenS03({ c }) {
               />
             </>
           )}
-        </GlassPanel>
 
-        <GlassPanel>
-          <SectionHeading icon={<CarIcon size={17} />} title="다른 차량" />
+          {c.vehicleBusyNotice && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <WarningBanner tone="warn">{c.vehicleBusyNotice.message}</WarningBanner>
+              <div className="m-btn-row">
+                {c.vehicleBusyNotice.alternativeVehicle && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn--secondary"
+                    onClick={() => selectCar(c.vehicleBusyNotice.alternativeVehicle.id)}
+                  >
+                    {c.vehicleBusyNotice.alternativeVehicle.shortModel || c.vehicleBusyNotice.alternativeVehicle.model} 선택
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="m-btn m-btn--secondary"
+                  onClick={() => {
+                    const nextForm = {
+                      ...c.reserveForm,
+                      vehicleId: c.vehicleBusyNotice.vehicle.id,
+                    };
+                    c.setReserveForm(nextForm);
+                    c.setReserveConflict(c.evaluateReserveConflict(nextForm));
+                    c.setVehicleBusyNotice(null);
+                    c.go('S05');
+                  }}
+                >
+                  빈 시간 예약하기
+                </button>
+              </div>
+            </div>
+          )}
 
-          {otherVehicles.map((v, idx) => {
+          {c.corporateVehicles.filter(v => v.id !== reservedVehicle?.id).map((v, idx) => {
             const busyByOther = findSlotConflict(c.reservations, {
               vehicle: v.id,
               start: nowStart,
@@ -270,11 +432,11 @@ export function ScreenS03({ c }) {
                   key={v.id}
                   vehicle={v}
                   muted={!isSelected}
-                  selected={isSelected}
-                  disabled={Boolean(busyByOther)}
+                  selected={isSelected && !busyByOther}
                   badge={busyByOther ? '예약 중' : isSelected ? '선택됨' : '예약 가능'}
                   onClick={() => {
-                    if (!busyByOther) c.setSelectedVehicleId(v.id);
+                    if (busyByOther) handleBusyVehicleClick(v, busyByOther);
+                    else selectCar(v.id);
                   }}
                 />
               );
@@ -284,9 +446,13 @@ export function ScreenS03({ c }) {
                 key={v.id}
                 icon={<DocIcon size={17} />}
                 label={`${v.shortModel || v.model} · ${v.plate}`}
-                pill={isSelected ? '선택됨' : undefined}
-                value={isSelected ? undefined : busyByOther ? '예약 중' : '예약 가능'}
-                onClick={busyByOther ? undefined : () => c.setSelectedVehicleId(v.id)}
+                pill={busyByOther ? '예약 중' : isSelected ? '선택됨' : undefined}
+                pillTone={busyByOther ? 'warn' : 'info'}
+                value={!busyByOther && !isSelected ? '예약 가능' : undefined}
+                onClick={() => {
+                  if (busyByOther) handleBusyVehicleClick(v, busyByOther);
+                  else selectCar(v.id);
+                }}
               />
             );
           })}
@@ -394,18 +560,40 @@ export function ScreenS04({ c }) {
 // S47 정비 알림 (O-02 모바일 UI)
 export function ScreenS47({ c }) {
   const alert = c.primaryMaintenanceAlert;
-  const car = c.vehicleById(alert.vehicle) || c.corporateVehicles[0];
+  const car = alert ? c.vehicleById(alert.vehicle) || c.corporateVehicles[0] : c.corporateVehicles[0];
+
+  if (!alert) {
+    return {
+      content: (
+        <>
+          <PageTitle icon={<WrenchIcon size={24} />} title="정비 알림" onBack={() => c.go(c.returnScreen || 'S02')} />
+          <GlassPanel>
+            <SectionHeading icon={<WrenchIcon size={17} />} title="교체 예정 소모품 없음" />
+            <p className="m-helper">현재 교체 주기에 도달하거나 임박한 정비 알림이 없습니다.</p>
+          </GlassPanel>
+        </>
+      ),
+      cta: {
+        label: '확인',
+        onClick: () => c.go(c.returnScreen === 'S15' ? 'S15' : 'S02'),
+      },
+    };
+  }
+
+  const remaining = Number(alert.remainingKm ?? 0);
+  const bannerText =
+    remaining <= 0
+      ? `${alert.item} 교체 주기를 ${formatNumber(Math.abs(remaining))} km 초과했습니다.`
+      : `${alert.item} 교체까지 ${formatNumber(remaining)} km 남았습니다.`;
 
   return {
     content: (
       <>
-        <PageTitle icon={<WrenchIcon size={24} />} title="정비 알림" />
+        <PageTitle icon={<WrenchIcon size={24} />} title="정비 알림" onBack={() => c.go(c.returnScreen || 'S02')} />
 
         <GlassPanel>
           <VehicleCard vehicle={car} badge="법인차량" />
-          <WarningBanner tone="warn">
-            {alert.item} 교체까지 {formatNumber(alert.remainingKm)} km 남았습니다.
-          </WarningBanner>
+          <WarningBanner tone={remaining <= 0 ? 'danger' : 'warn'}>{bannerText}</WarningBanner>
           <InfoRow icon={<GaugeIcon size={17} />} label="현재 누적거리" value={formatKm(alert.currentOdo)} />
           <InfoRow icon={<DocIcon size={17} />} label="교환 기준" value={formatKm(alert.nextThresholdOdo)} />
         </GlassPanel>
@@ -413,7 +601,7 @@ export function ScreenS47({ c }) {
         <GlassPanel>
           <SectionHeading icon={<CarIcon size={17} />} title="차량 인수 전 확인" />
           <InfoRow icon={<WrenchIcon size={17} />} label="정비 담당" value={alert.manager || 'P&C 차량관리'} />
-          <InfoRow icon={<WrenchIcon size={17} />} label="최근 정비" value={alert.lastServiceDate || '2026. 11. 02.'} />
+          <InfoRow icon={<WrenchIcon size={17} />} label="최근 정비" value={alert.lastServiceDate || '미등록'} />
           <InfoRow icon={<DocIcon size={17} />} label="교환 주기" value={formatKm(alert.cycleKm || 10000)} />
         </GlassPanel>
       </>

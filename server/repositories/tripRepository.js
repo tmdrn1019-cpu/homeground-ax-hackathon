@@ -10,6 +10,7 @@ export const FLAG_DESCRIPTIONS = {
   CONTINUITY_MISMATCH: '직전 운행 도착 누적거리와 출발 누적거리가 일치하지 않습니다(기록 누락 가능).',
   LARGE_JUMP: '단일 운행 거리가 비정상적으로 큽니다(500 km 초과).',
   EXIF_MISSING: '개인차량 사진의 EXIF 촬영 시각이 미확인 상태입니다.',
+  ISSUE_REPORTED: '운전자가 반납 시 차량 문제사항을 보고했습니다.',
 };
 
 export function parseDetails(raw) {
@@ -68,6 +69,21 @@ export function buildWarnings(tripRow, photos = []) {
     if (existing) {
       existing.end_ai_odo = Number(endPhoto.first_odo);
       existing.end_final_odo = Number(tripRow.odo2);
+    }
+  }
+
+  if (tripRow.issue_report && String(tripRow.issue_report).trim()) {
+    const issueText = String(tripRow.issue_report).trim();
+    const existing = warnings.find((w) => w.code === 'ISSUE_REPORTED');
+    if (existing) {
+      existing.message = `반납 시 차량 문제사항 보고: ${issueText}`;
+      existing.issue_report = issueText;
+    } else {
+      warnings.push({
+        code: 'ISSUE_REPORTED',
+        message: `반납 시 차량 문제사항 보고: ${issueText}`,
+        issue_report: issueText,
+      });
     }
   }
 
@@ -287,6 +303,9 @@ export function validateTripCompletion(db, tripRow, startIso, stopIso, odo1, odo
   }
   if (tripRow.is_personal && (!startPhoto.captured || !endPhoto.captured)) {
     flags.push('EXIF_MISSING');
+  }
+  if (tripRow.issue_report && String(tripRow.issue_report).trim()) {
+    flags.push('ISSUE_REPORTED');
   }
 
   return { flags, startPhoto, endPhoto, distance };

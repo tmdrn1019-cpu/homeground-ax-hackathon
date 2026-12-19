@@ -94,6 +94,124 @@ export function bulkConfirmableTrips(trips) {
   );
 }
 
+// S31 상단 요약 배지 집계: 확인 필요(경고·재확인), 검토 완료 가능(경고 없는 미확인), 확인 완료
+export function summarizeAdminTrips(trips) {
+  let attentionCount = 0;
+  let confirmableCount = 0;
+  let checkedCount = 0;
+  for (const t of trips || []) {
+    if (t.review === 'checked') {
+      checkedCount += 1;
+      continue;
+    }
+    if (t.state && t.state !== 'done') continue;
+    if (t.review === 'attention' || flagsOf(t).length > 0) {
+      attentionCount += 1;
+    } else if (t.review === 'pending') {
+      confirmableCount += 1;
+    }
+  }
+  return { attentionCount, confirmableCount, checkedCount };
+}
+
+// S32/S34 상세 화면: 활성 경고 플래그 및 직전 도착 불일치에 대한 배너 목록 생성
+export function buildTripWarningNotices({ trip, flags = [], startPhoto = null, endPhoto = null, continuity = null }) {
+  const active = new Set(flags);
+  const notices = [];
+
+  if (active.has('REVERSED')) {
+    notices.push({
+      key: 'REVERSED',
+      tone: 'danger',
+      text: '역전 오류: 도착 누적거리 또는 도착 시각이 출발보다 작습니다. 기록을 수정해 주세요.',
+    });
+  }
+  if (active.has('DUPLICATE_TRIP')) {
+    notices.push({
+      key: 'DUPLICATE_TRIP',
+      tone: 'danger',
+      text: '중복 운행: 같은 시간대에 겹치는 운행 기록이 있습니다.',
+    });
+  }
+  if (active.has('SAME_PHOTO')) {
+    notices.push({
+      key: 'SAME_PHOTO',
+      tone: 'danger',
+      text: '동일 사진: 출발·도착 또는 다른 운행과 같은 계기판 사진이 중복 등록되었습니다. 원본 사진을 대조해 주세요.',
+    });
+  }
+  if (active.has('ZERO')) {
+    notices.push({
+      key: 'ZERO',
+      tone: 'warning',
+      text: '0 km 운행: 출발과 도착 누적거리가 같습니다. 실제 0 km가 맞는지 확인해 주세요.',
+    });
+  }
+  if (active.has('BIG_JUMP') || active.has('LARGE_JUMP')) {
+    const dist = trip?.km != null ? `(${km(trip.km)})` : '';
+    notices.push({
+      key: 'BIG_JUMP',
+      tone: 'warning',
+      text: `과다 주행거리: 이번 운행거리${dist}가 평소 주행거리 대비 비정상적으로 큽니다. 계기판 사진과 숫자를 대조해 주세요.`,
+    });
+  }
+  if (active.has('LOW_CONFIDENCE')) {
+    notices.push({
+      key: 'LOW_CONFIDENCE',
+      tone: 'warning',
+      text: 'AI 확인 필요: AI 판독 신뢰도가 낮습니다. 계기판 사진과 입력값을 직접 대조해 주세요.',
+    });
+  }
+  if (active.has('MANUAL')) {
+    notices.push({
+      key: 'MANUAL',
+      tone: 'warning',
+      text: '직접 입력: AI 자동 인식 없이 직원이 누적거리를 직접 입력했습니다. 원본 사진과 대조해 주세요.',
+    });
+  }
+  if (continuity?.status === 'mismatch') {
+    notices.push({
+      key: 'GAP',
+      tone: 'warning',
+      text: `직전 도착 불일치: 이전 도착 누적거리(${km(continuity.prevOdo)})와 이번 출발 누적거리(${km(trip?.odo1)})가 ${num(Math.abs(continuity.diff))} km 차이납니다.`,
+    });
+  } else if (active.has('GAP') || active.has('ODO_GAP') || active.has('CONTINUITY_MISMATCH')) {
+    const hasPrev = trip?.prev_arrival_odo != null && trip?.odo1 != null && Number(trip.prev_arrival_odo) !== Number(trip.odo1);
+    notices.push({
+      key: 'GAP',
+      tone: 'warning',
+      text: hasPrev
+        ? `직전 도착 불일치: 이전 도착 누적거리(${km(trip.prev_arrival_odo)})와 이번 출발 누적거리(${km(trip.odo1)})가 ${num(Math.abs(Number(trip.odo1) - Number(trip.prev_arrival_odo)))} km 차이납니다.`
+        : '직전 도착 불일치: 이전 운행 도착값과 이번 출발 누적거리가 일치하지 않습니다. 기록 누락 여부를 확인해 주세요.',
+    });
+  }
+  if (active.has('EXIF_MISSING')) {
+    notices.push({
+      key: 'EXIF_MISSING',
+      tone: 'warning',
+      text: 'EXIF 시각 미확인: 개인차량 사진에서 촬영 시각을 확인할 수 없어 업로드 시각과 구분해 기록되었습니다.',
+    });
+  }
+  if (active.has('EDITED')) {
+    const parts = [];
+    if (startPhoto?.first_odo != null && trip?.odo1 != null && startPhoto.first_odo !== trip.odo1) {
+      parts.push(`출발 AI ${km(startPhoto.first_odo)} → 최종 ${km(trip.odo1)}`);
+    }
+    if (endPhoto?.first_odo != null && trip?.odo2 != null && endPhoto.first_odo !== trip.odo2) {
+      parts.push(`도착 AI ${km(endPhoto.first_odo)} → 최종 ${km(trip.odo2)}`);
+    }
+    notices.push({
+      key: 'EDITED',
+      tone: 'warning',
+      text: parts.length
+        ? `AI·최종 불일치: ${parts.join(', ')} — 사진 원본과 대조해 주세요.`
+        : 'AI·최종 불일치: AI 최초 인식값과 직원 최종 입력값이 다릅니다. 사진 원본과 대조해 주세요.',
+    });
+  }
+
+  return notices;
+}
+
 // S32 검증 완료 후 다음 미확인 건(재확인/미확인) 선택
 export function findNextReviewTripId(sortedTrips, currentId) {
   const list = sortedTrips || [];

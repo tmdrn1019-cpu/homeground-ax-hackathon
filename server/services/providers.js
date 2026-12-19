@@ -47,7 +47,7 @@ export function createProviders(db, options = {}) {
     }
     const now = nowKst();
     try {
-      // 1. Sync Org Chart -> SQLite users (keep existing demo rows if trips reference them, deactivate synthetic demos when real ERP users load)
+      // 1. Sync Org Chart -> SQLite users; deactivate unreferenced synthetic demo users so real ERP roster is clean
       const orgTree = await erp.getOrgChart({ force });
       if (Array.isArray(orgTree) && orgTree.length > 0) {
         const flatUsers = flattenOrgChart(orgTree);
@@ -65,6 +65,13 @@ export function createProviders(db, options = {}) {
             for (const u of flatUsers) {
               upsertUser.run(u.name, u.dept, u.role, u.employee_code);
             }
+            // Hide synthetic demo users (EMP-001..EMP-005) if they have no trips or reservations
+            db.prepare(
+              `UPDATE users SET active = 0
+               WHERE employee_code LIKE 'EMP-%'
+                 AND id NOT IN (SELECT driver FROM trips)
+                 AND id NOT IN (SELECT driver FROM reservations)`
+            ).run();
           });
           syncState.usersCount = flatUsers.length;
         }
@@ -87,9 +94,11 @@ export function createProviders(db, options = {}) {
             'INSERT OR IGNORE INTO maintenance_rules(vehicle_id, item_type, item_label, interval_km, alert_before_km, active, updated_at) VALUES (?, ?, ?, ?, ?, 1, ?)'
           );
 
+          const erpPlates = [];
           for (const v of erpVehicles) {
             const plate = String(v.plate_number || '').trim();
             if (!plate) continue;
+            erpPlates.push(plate);
             const model = [v.manufacturer, v.model].filter(Boolean).join(' ').trim() || '법인차량';
             const active = v.status && v.status !== '운행 중' && v.status !== '사용 가능' ? 0 : 1;
             upsertVehicle.run(plate, model, active, now, now);
@@ -99,25 +108,56 @@ export function createProviders(db, options = {}) {
               insRule.run(row.id, 'tire', '타이어', 40000, 2000, now);
             }
           }
+
+          // Hide synthetic demo corporate vehicles if unreferenced
+          db.prepare(
+            `UPDATE vehicles SET active = 0
+             WHERE owner IS NULL
+               AND plate IN ('12가 3456', '34나 7890', '56다 1234', 'DEMO01')
+               AND id NOT IN (SELECT vehicle FROM trips)
+               AND id NOT IN (SELECT vehicle FROM reservations)`
+          ).run();
         });
         syncState.vehiclesCount = erpVehicles.length;
       }
 
-      // 3. Warm initial project cache with common prefix queries so dropdowns have real ERP projects immediately
-      const warmQueries = ['ESP', '25', 'AX'];
-      let warmed = 0;
-      for (const q of warmQueries) {
-        try {
-          const items = await erp.searchProjects(q, 10);
-          if (items && items.length > 0) {
-            upsertProjectsIntoDb(items);
-            warmed += items.length;
+      // 3. Warm project cache across broad ERP prefixes in parallel batches
+      const warmQueries = [
+        'ESP26', 'ESP25', 'ESP24', 'ESP23', 'ESP',
+        '26', '25', '24', '23', '22',
+        'AX', 'AI', 'SK', 'LG', '삼성',
+        '현대', '검사', '비전', '자동', '설비',
+        '장비', '개발', '표준', '광학', '반도체',
+        '배터리', '시스템', '고도화', '국내', '해외',
+        '양산', '외관', '성우', '상신', '범천',
+      ];
+      const uniqueMap = new Map();
+      const batchSize = 6;
+      for (let i = 0; i < warmQueries.length; i += batchSize) {
+        const batch = warmQueries.slice(i, i + batchSize);
+        const batchResults = await Promise.all(
+          batch.map((q) => erp.searchProjects(q, 10).catch(() => []))
+        );
+        for (const items of batchResults) {
+          for (const item of items || []) {
+            if (item.code && !uniqueMap.has(item.code)) {
+              uniqueMap.set(item.code, item);
+            }
           }
-        } catch {
-          // ignore individual warm query failure
         }
       }
-      syncState.projectsCount = warmed;
+      if (uniqueMap.size > 0) {
+        upsertProjectsIntoDb([...uniqueMap.values()]);
+        withTransaction(db, () => {
+          db.prepare(
+            `UPDATE projects SET active = 0
+             WHERE code IN ('AX-026', 'AX-031', 'AX-042', 'SF-010')
+               AND id NOT IN (SELECT project FROM trips)
+               AND id NOT IN (SELECT project FROM reservations)`
+          ).run();
+        });
+      }
+      syncState.projectsCount = uniqueMap.size;
 
       // 4. Warm expense categories cache
       const cats = await erp.getExpenseCategories({ force });
@@ -204,7 +244,7 @@ export function createProviders(db, options = {}) {
       const lower = term.toLowerCase();
       let rows;
       if (!lower) {
-        rows = db.prepare('SELECT id, name, code FROM projects WHERE active = 1 ORDER BY id DESC LIMIT 50').all();
+        rows = db.prepare('SELECT id, name, code FROM projects WHERE active = 1 ORDER BY code DESC, id DESC LIMIT 200').all();
       } else {
         rows = db
           .prepare(
@@ -212,7 +252,7 @@ export function createProviders(db, options = {}) {
              FROM projects
              WHERE active = 1
                AND (lower(name) LIKE ? OR lower(code) LIKE ?)
-             ORDER BY id DESC`
+             ORDER BY code DESC, id DESC`
           )
           .all(`%${lower}%`, `%${lower}%`);
       }

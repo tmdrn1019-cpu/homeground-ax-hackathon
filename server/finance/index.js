@@ -32,10 +32,10 @@ function requireText(value, fieldName) {
   return value.trim();
 }
 
-export function createRouter({ db, templatesDir = process.env.TEMPLATES_DIR, fuelPrices, financeAgent } = {}) {
+export function createRouter({ db, templatesDir = process.env.TEMPLATES_DIR, fuelPrices, financeAgent, llmConfig } = {}) {
   const router = express.Router();
   const fuelPriceSvc = fuelPrices || createFuelPriceService();
-  const financeAgentSvc = financeAgent || createFinanceAgentService({ db, fuelPrices: fuelPriceSvc });
+  const financeAgentSvc = financeAgent || createFinanceAgentService({ db, fuelPrices: fuelPriceSvc, configOverride: llmConfig || {} });
 
   // ---------------- Finance AI Agent Chat (Read-only) ----------------
   router.post('/agent/finance/chat', async (req, res, next) => {

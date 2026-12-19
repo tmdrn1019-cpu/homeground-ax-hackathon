@@ -7,14 +7,49 @@ export function pad2(n) {
   return String(Math.trunc(Number(n) || 0)).padStart(2, '0');
 }
 
+export function todayKst(ms = Date.now()) {
+  const d = new Date(ms + 9 * 60 * 60 * 1000);
+  return `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+}
+
+export function currentMonthKst(ms = Date.now()) {
+  return todayKst(ms).slice(0, 7);
+}
+
+export function defaultReserveWindowKst(ms = Date.now()) {
+  const d = new Date(ms + 9 * 60 * 60 * 1000);
+  const date = `${d.getUTCFullYear()}-${pad2(d.getUTCMonth() + 1)}-${pad2(d.getUTCDate())}`;
+  const hour = d.getUTCHours();
+  const startH = hour < 8 ? 9 : Math.min(20, hour);
+  const stopH = Math.min(22, startH + 2);
+  return {
+    date,
+    startTime: `${pad2(startH)}:00`,
+    stopTime: `${pad2(stopH)}:00`,
+  };
+}
+
+export function buildRecentMonthOptions(anchorMonth = currentMonthKst(), count = 4) {
+  const m = String(anchorMonth || currentMonthKst()).match(/^(\d{4})-(\d{2})$/);
+  const baseYear = m ? Number(m[1]) : Number(currentMonthKst().slice(0, 4));
+  const baseMonth = m ? Number(m[2]) : Number(currentMonthKst().slice(5, 7));
+  const options = [];
+  for (let i = 0; i < count; i += 1) {
+    const dt = new Date(Date.UTC(baseYear, baseMonth - 1 - i, 1));
+    const ym = `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}`;
+    options.push({ value: ym, label: formatMonthKorean(ym) });
+  }
+  return options;
+}
+
 export function toKstIso(dateStr, timeStr = '09:00') {
-  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(dateStr || '') ? dateStr : '2026-12-19';
+  const safeDate = /^\d{4}-\d{2}-\d{2}$/.test(dateStr || '') ? dateStr : todayKst();
   const [hh = '09', mm = '00', ss = '00'] = String(timeStr || '09:00').split(':');
   return `${safeDate}T${pad2(hh)}:${pad2(mm)}:${pad2(ss)}+09:00`;
 }
 
-export function nowKstIso() {
-  const d = new Date(Date.now() + 9 * 60 * 60 * 1000);
+export function nowKstIso(ms = Date.now()) {
+  const d = new Date(ms + 9 * 60 * 60 * 1000);
   const y = d.getUTCFullYear();
   const m = pad2(d.getUTCMonth() + 1);
   const day = pad2(d.getUTCDate());
@@ -24,12 +59,13 @@ export function nowKstIso() {
 }
 
 export function splitKstIso(iso) {
+  const fallbackDate = todayKst();
   if (!iso || typeof iso !== 'string') {
-    return { date: '2026-12-19', time: '09:00', month: '2026-12' };
+    return { date: fallbackDate, time: '09:00', month: fallbackDate.slice(0, 7) };
   }
   const match = iso.match(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})/);
   if (!match) {
-    return { date: '2026-12-19', time: '09:00', month: '2026-12' };
+    return { date: fallbackDate, time: '09:00', month: fallbackDate.slice(0, 7) };
   }
   return {
     date: match[1],
@@ -40,7 +76,15 @@ export function splitKstIso(iso) {
 
 export function parseDateParts(dateStr) {
   const m = String(dateStr || '').match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return { year: 2026, month: 12, day: 19, weekday: 6 };
+  if (!m) {
+    const fallback = todayKst();
+    const fm = fallback.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    const year = Number(fm[1]);
+    const month = Number(fm[2]);
+    const day = Number(fm[3]);
+    const weekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay();
+    return { year, month, day, weekday };
+  }
   const year = Number(m[1]);
   const month = Number(m[2]);
   const day = Number(m[3]);
@@ -96,7 +140,7 @@ export function formatDateTimeCompact(iso) {
 }
 
 export function formatMonthKorean(monthStr) {
-  const m = String(monthStr || '2026-12').match(/^(\d{4})-(\d{2})$/);
+  const m = String(monthStr || currentMonthKst()).match(/^(\d{4})-(\d{2})$/);
   if (!m) return monthStr || '';
   return `${m[1]}년 ${Number(m[2])}월`;
 }
@@ -231,14 +275,14 @@ export function computeAllowance({ dailyRate = 10000, holidayRate = 50000, isHol
   };
 }
 
-export function findSlotConflict(reservations, { vehicle, start, stop, excludeId = null }) {
+export function findSlotConflict(reservations, { vehicle, driver, start, stop, excludeId = null }) {
   const a = Date.parse(start);
   const z = Date.parse(stop);
   if (!Number.isFinite(a) || !Number.isFinite(z) || a >= z) return null;
   return (
     reservations.find((r) => {
       if (r.cancelled) return false;
-      if (Number(r.vehicle) !== Number(vehicle)) return false;
+      if (driver != null ? Number(r.driver) !== Number(driver) : Number(r.vehicle) !== Number(vehicle)) return false;
       if (excludeId != null && Number(r.id) === Number(excludeId)) return false;
       const ra = Date.parse(r.start);
       const rz = Date.parse(r.stop);
@@ -247,27 +291,90 @@ export function findSlotConflict(reservations, { vehicle, start, stop, excludeId
   );
 }
 
+function shiftDateYmd(dateStr, deltaDays) {
+  const parts = String(dateStr || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return dateStr;
+  const dt = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2] + deltaDays));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+export function normalizeAlternativeSlot(slot, fallbackDate = null) {
+  if (!slot) return null;
+  if (slot.startHour && slot.stopHour) {
+    const date = slot.date || (slot.start ? splitKstIso(slot.start).date : fallbackDate);
+    const crossDay = Boolean(fallbackDate && date && date !== fallbackDate);
+    return {
+      date,
+      start: slot.start || (date ? toKstIso(date, slot.startHour) : null),
+      stop: slot.stop || (date ? toKstIso(date, slot.stopHour) : null),
+      startHour: slot.startHour,
+      stopHour: slot.stopHour,
+      crossDay,
+      label:
+        slot.label ||
+        (crossDay
+          ? `${formatDateMonthDay(toKstIso(date, slot.startHour))} ${slot.startHour} – ${slot.stopHour}`
+          : `${slot.startHour} – ${slot.stopHour}`),
+    };
+  }
+  if (slot.start && slot.stop) {
+    const s = splitKstIso(slot.start);
+    const e = splitKstIso(slot.stop);
+    if (!s.date || !s.time || !e.time) return null;
+    const crossDay = Boolean(fallbackDate && s.date !== fallbackDate);
+    return {
+      date: s.date,
+      start: slot.start,
+      stop: slot.stop,
+      startHour: s.time,
+      stopHour: e.time,
+      crossDay,
+      label: crossDay
+        ? `${formatDateMonthDay(slot.start)} ${s.time} – ${e.time}`
+        : `${s.time} – ${e.time}`,
+    };
+  }
+  return null;
+}
+
 export function suggestAlternativeSlot(
   reservations,
-  { vehicle, date, durationHours = 3, excludeId = null, preferFromHour = 9, skipStart = null },
+  { vehicle, driver = null, date, durationHours = 3, excludeId = null, preferFromHour = 8, skipStart = null },
 ) {
-  const hours = Math.max(1, Math.round(durationHours || 1));
-  const candidates = [];
-  for (let h = Math.max(9, preferFromHour); h + hours <= 20; h += 1) candidates.push(h);
-  for (let h = 9; h < Math.max(9, preferFromHour) && h + hours <= 20; h += 1) candidates.push(h);
+  const hours = Math.max(1, Math.min(12, Math.round(durationHours || 1)));
+  const startFrom = Math.max(8, Math.min(21, Number(preferFromHour) || 8));
 
-  for (const startHour of candidates) {
-    const start = toKstIso(date, `${pad2(startHour)}:00`);
-    const stop = toKstIso(date, `${pad2(startHour + hours)}:00`);
-    if (skipStart && start === skipStart) continue;
-    if (!findSlotConflict(reservations, { vehicle, start, stop, excludeId })) {
-      return {
-        start,
-        stop,
-        startHour: `${pad2(startHour)}:00`,
-        stopHour: `${pad2(startHour + hours)}:00`,
-        label: `${pad2(startHour)}:00 – ${pad2(startHour + hours)}:00`,
-      };
+  for (let dayOffset = 0; dayOffset <= 3; dayOffset += 1) {
+    const targetDate = dayOffset === 0 ? date : shiftDateYmd(date, dayOffset);
+    const minHour = dayOffset === 0 ? startFrom : 8;
+    const candidates = [];
+    for (let h = minHour; h + hours <= 22; h += 1) candidates.push(h);
+    if (dayOffset === 0) {
+      for (let h = 8; h < minHour && h + hours <= 22; h += 1) candidates.push(h);
+    }
+
+    for (const startHour of candidates) {
+      const start = toKstIso(targetDate, `${pad2(startHour)}:00`);
+      const stop = toKstIso(targetDate, `${pad2(startHour + hours)}:00`);
+      if (skipStart && start === skipStart) continue;
+      const vehConflict =
+        vehicle != null ? findSlotConflict(reservations, { vehicle, start, stop, excludeId }) : null;
+      const drvConflict =
+        driver != null ? findSlotConflict(reservations, { driver, start, stop, excludeId }) : null;
+      if (!vehConflict && !drvConflict) {
+        const crossDay = targetDate !== date;
+        return {
+          date: targetDate,
+          start,
+          stop,
+          startHour: `${pad2(startHour)}:00`,
+          stopHour: `${pad2(startHour + hours)}:00`,
+          crossDay,
+          label: crossDay
+            ? `${formatDateMonthDay(start)} ${pad2(startHour)}:00 – ${pad2(startHour + hours)}:00`
+            : `${pad2(startHour)}:00 – ${pad2(startHour + hours)}:00`,
+        };
+      }
     }
   }
   return null;
@@ -279,6 +386,303 @@ export function suggestAlternativeVehicles(vehicles, reservations, { start, stop
     if (excludeVehicleId != null && Number(v.id) === Number(excludeVehicleId)) return false;
     return !findSlotConflict(reservations, { vehicle: v.id, start, stop });
   });
+}
+
+export function resolveDefaultOrigin(trips = [], actorId = null) {
+  const doneTrips = (Array.isArray(trips) ? trips : []).filter(
+    (t) => t && t.state === 'done' && (actorId == null || Number(t.driver) === Number(actorId)),
+  );
+  if (!doneTrips.length) return '사무실';
+  const sorted = [...doneTrips].sort((a, b) => {
+    const tb = Date.parse(b.stop || b.start || '') || 0;
+    const ta = Date.parse(a.stop || a.start || '') || 0;
+    if (tb !== ta) return tb - ta;
+    return (Number(b.id) || 0) - (Number(a.id) || 0);
+  });
+  const latestDest = String(sorted[0]?.destination || '').trim();
+  return latestDest || '사무실';
+}
+
+export function formatReviewStatus(review) {
+  if (review === 'checked') return { label: '확인', tone: 'success' };
+  if (review === 'attention') return { label: '재확인', tone: 'warn' };
+  return { label: '미확인', tone: 'info' };
+}
+
+export function classifyHomeState({
+  runningTrip = null,
+  reservations = [],
+  trips = [],
+  actorId = null,
+  nowIso = nowKstIso(),
+} = {}) {
+  if (runningTrip && (runningTrip.state === 'running' || runningTrip.id != null)) {
+    return {
+      mode: 'running',
+      trip: runningTrip,
+      reservation: null,
+      badge: '운행 중',
+      badgeTone: 'info',
+      primaryAction: '도착하기',
+    };
+  }
+
+  const completedReservationIds = new Set(
+    (Array.isArray(trips) ? trips : [])
+      .filter((t) => t && t.state === 'done' && t.reservation != null)
+      .map((t) => Number(t.reservation)),
+  );
+  const nowMs = Date.parse(nowIso);
+  const today = splitKstIso(nowIso).date;
+
+  const activeToday = (Array.isArray(reservations) ? reservations : [])
+    .filter((r) => {
+      if (!r || r.cancelled) return false;
+      if (actorId != null && Number(r.driver) !== Number(actorId)) return false;
+      if (completedReservationIds.has(Number(r.id))) return false;
+      const startMs = Date.parse(r.start);
+      const stopMs = Date.parse(r.stop);
+      if (!Number.isFinite(startMs) || !Number.isFinite(stopMs)) return false;
+      if (Number.isFinite(nowMs) && stopMs <= nowMs) return false;
+      return String(r.start || '').startsWith(today) || (startMs <= nowMs && nowMs < stopMs);
+    })
+    .sort((a, b) => Date.parse(a.start) - Date.parse(b.start) || (Number(a.id) || 0) - (Number(b.id) || 0));
+
+  const availableNow = activeToday.find((r) => {
+    const startMs = Date.parse(r.start);
+    const stopMs = Date.parse(r.stop);
+    return Number.isFinite(nowMs) && startMs <= nowMs && nowMs < stopMs;
+  });
+  if (availableNow) {
+    return {
+      mode: 'reservation_available',
+      trip: null,
+      reservation: availableNow,
+      badge: '이용 가능',
+      badgeTone: 'success',
+      primaryAction: '운행 시작',
+    };
+  }
+
+  const upcomingToday = activeToday.find((r) => Number.isFinite(nowMs) && nowMs < Date.parse(r.start));
+  if (upcomingToday) {
+    return {
+      mode: 'reservation_upcoming',
+      trip: null,
+      reservation: upcomingToday,
+      badge: '예약 시작 전',
+      badgeTone: 'info',
+      primaryAction: '예약 상세',
+    };
+  }
+
+  return {
+    mode: 'empty',
+    trip: null,
+    reservation: null,
+    badge: null,
+    badgeTone: null,
+    primaryAction: '차량 예약',
+  };
+}
+
+export function formatReservationConflictReason(conflict, driverName = '다른 직원') {
+  if (!conflict) return null;
+  const sDate = String(conflict.start || '').slice(0, 10);
+  const eDate = String(conflict.stop || '').slice(0, 10);
+  const sTime = formatTimeHHMM(conflict.start);
+  const eTime = formatTimeHHMM(conflict.stop);
+  const range =
+    sDate && eDate && sDate !== eDate
+      ? `${sDate.slice(5, 10)} ${sTime}–${eDate.slice(5, 10)} ${eTime}`
+      : `${sTime}–${eTime}`;
+  return `${range} ${conflict.driverName || driverName} 예약 충돌`;
+}
+
+export function buildVehicleAvailabilityList({
+  corporateVehicles = [],
+  reservations = [],
+  users = [],
+  start,
+  stop,
+  serverAvailability = null,
+  excludeId = null,
+} = {}) {
+  const byId = new Map((corporateVehicles || []).map((v) => [Number(v.id), v]));
+  const userNameById = (id) => {
+    const u = (users || []).find((item) => Number(item.id) === Number(id));
+    return u?.name || `직원 #${id}`;
+  };
+
+  if (Array.isArray(serverAvailability) && serverAvailability.length > 0) {
+    const reqStartMs = Date.parse(start);
+    const reqStopMs = Date.parse(stop);
+    const hasWindow = Number.isFinite(reqStartMs) && Number.isFinite(reqStopMs) && reqStartMs < reqStopMs;
+    return [...serverAvailability]
+      .map((item) => {
+        const base = byId.get(Number(item.id)) || {};
+        const available = Boolean(item.available);
+        let conflicts = Array.isArray(item.conflicts) ? item.conflicts : [];
+        if (conflicts.length === 0 && Array.isArray(item.bookings)) {
+          conflicts = item.bookings
+            .filter((b) => {
+              if (!b) return false;
+              if (!hasWindow) return true;
+              const ba = Date.parse(b.start);
+              const bz = Date.parse(b.stop);
+              return ba < reqStopMs && bz > reqStartMs;
+            })
+            .map((b) => ({
+              id: b.id,
+              driver: b.driver,
+              driverName: b.driverName || b.driver_name || userNameById(b.driver),
+              start: b.start,
+              stop: b.stop,
+            }));
+        } else {
+          conflicts = conflicts.map((c) => ({
+            ...c,
+            driverName: c.driverName || c.driver_name || userNameById(c.driver),
+          }));
+        }
+        const reason = available
+          ? null
+          : item.reason || (conflicts[0] ? formatReservationConflictReason(conflicts[0], userNameById(conflicts[0].driver)) : '해당 시간 예약 충돌');
+        return {
+          ...base,
+          ...item,
+          available,
+          conflicts,
+          reason,
+        };
+      })
+      .sort((a, b) => Number(b.available) - Number(a.available) || (Number(a.id) || 0) - (Number(b.id) || 0));
+  }
+
+  const reqStart = Date.parse(start);
+  const reqStop = Date.parse(stop);
+  const validRange = Number.isFinite(reqStart) && Number.isFinite(reqStop) && reqStart < reqStop;
+
+  return [...(corporateVehicles || [])]
+    .filter((v) => v && v.active !== 0 && v.owner == null)
+    .map((v) => {
+      const conflicts = validRange
+        ? (reservations || [])
+            .filter((r) => {
+              if (!r || r.cancelled) return false;
+              if (Number(r.vehicle) !== Number(v.id)) return false;
+              if (excludeId != null && Number(r.id) === Number(excludeId)) return false;
+              const ra = Date.parse(r.start);
+              const rz = Date.parse(r.stop);
+              return ra < reqStop && rz > reqStart;
+            })
+            .sort((a, b) => Date.parse(a.start) - Date.parse(b.start))
+            .map((r) => ({
+              id: r.id,
+              driver: r.driver,
+              driverName: userNameById(r.driver),
+              start: r.start,
+              stop: r.stop,
+            }))
+        : [];
+      const available = conflicts.length === 0;
+      return {
+        ...v,
+        available,
+        conflicts,
+        reason: available ? null : formatReservationConflictReason(conflicts[0]),
+      };
+    })
+    .sort((a, b) => Number(b.available) - Number(a.available) || (Number(a.id) || 0) - (Number(b.id) || 0));
+}
+
+export function buildCompletionSummary({ trip, vehicle = null, project = null } = {}) {
+  const details =
+    trip && typeof trip.details === 'string'
+      ? (() => {
+          try {
+            return JSON.parse(trip.details || '{}');
+          } catch {
+            return {};
+          }
+        })()
+      : trip?.details || {};
+  const odo1 = trip?.odo1 ?? null;
+  const odo2 = trip?.odo2 ?? null;
+  const km = trip?.km != null ? trip.km : odo1 != null && odo2 != null ? Math.max(0, odo2 - odo1) : 0;
+  const startAt = trip?.start || trip?.startAt || null;
+  const stopAt = trip?.stop || trip?.stopAt || null;
+  const fuel =
+    trip?.fuel ||
+    (details?.liters || details?.amount
+      ? { liters: details.liters, amount: details.amount, card: details.card || 'corporate' }
+      : null);
+
+  return {
+    vehicleLabel: vehicle ? `${vehicle.model} · ${vehicle.plate}` : '법인차량',
+    timeRange: `${formatDateTimeCompact(startAt)} → ${formatTimeHHMM(stopAt)}`,
+    startTimeText: formatDateTimeCompact(startAt),
+    stopTimeText: formatDateTimeCompact(stopAt),
+    route: `${trip?.origin || '사무실'} → ${trip?.destination || '-'}`,
+    destination: trip?.destination || '-',
+    projectName: project?.name || '-',
+    odoRange: odo1 != null && odo2 != null ? `${formatNumber(odo1)} km → ${formatNumber(odo2)} km` : '-',
+    km,
+    kmText: formatKm(km),
+    reviewStatus: formatReviewStatus(trip?.review),
+    fuel,
+  };
+}
+
+export async function resizeImageForAi(file, maxEdge = 1600) {
+  if (
+    !file ||
+    typeof document === 'undefined' ||
+    typeof Image === 'undefined' ||
+    typeof URL === 'undefined' ||
+    typeof URL.createObjectURL !== 'function' ||
+    typeof Blob === 'undefined' ||
+    !(file instanceof Blob)
+  ) {
+    return null;
+  }
+
+  let objectUrl = null;
+  try {
+    objectUrl = URL.createObjectURL(file);
+    const img = await new Promise((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('IMAGE_LOAD_FAILED'));
+      el.src = objectUrl;
+    });
+    const w = img.naturalWidth || img.width;
+    const h = img.naturalHeight || img.height;
+    if (!w || !h) return null;
+    const longEdge = Math.max(w, h);
+    if (longEdge <= maxEdge) return null;
+
+    const scale = maxEdge / longEdge;
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(w * scale));
+    canvas.height = Math.max(1, Math.round(h * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.85));
+    if (!blob) return null;
+    if (typeof File === 'function') {
+      return new File([blob], 'ai_image.jpg', { type: 'image/jpeg' });
+    }
+    return blob;
+  } catch {
+    return null;
+  } finally {
+    if (objectUrl && typeof URL.revokeObjectURL === 'function') {
+      URL.revokeObjectURL(objectUrl);
+    }
+  }
 }
 
 // Lightweight JPEG EXIF DateTimeOriginal (0x9003) / DateTime (0x0132) extractor in pure JS.

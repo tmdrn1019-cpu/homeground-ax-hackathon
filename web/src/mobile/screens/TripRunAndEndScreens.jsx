@@ -21,6 +21,7 @@ import {
   PageTitle,
   SectionHeading,
   SegmentControl,
+  StatusPill,
   WarningBanner,
 } from '../components/Layout.jsx';
 import {
@@ -30,6 +31,7 @@ import {
   VehicleCard,
 } from '../components/Visuals.jsx';
 import {
+  buildCompletionSummary,
   formatDateMonthDay,
   formatDateTimeCompact,
   formatDateTimeKorean,
@@ -514,7 +516,7 @@ export function ScreenS56({ c }) {
   return {
     content: (
       <>
-        <PageTitle icon={<CameraIcon size={24} />} title="도착 사진 등록" onBack={() => c.go('S15')} />
+        <PageTitle icon={<CameraIcon size={24} />} title="도착 사진 등록" onBack={() => c.go('S02')} />
 
         <input
           ref={cameraRef}
@@ -538,12 +540,20 @@ export function ScreenS56({ c }) {
           <VehicleCard vehicle={car} badge={car?.owner ? '개인차량' : '법인차량'} />
           <InfoRow icon={<GaugeIcon size={17} />} label="출발 누적거리" value={formatKm(c.tripDraft.odo1)} />
           <InputField
+            id="s56-destination"
+            icon={<PinIcon size={16} />}
+            label="목적지"
+            value={c.tripDraft.destination}
+            onChange={c.updateRunningDestination}
+            placeholder="목적지 입력"
+          />
+          <InputField
             id="s56-stop-at"
             icon={<CalendarIcon size={16} />}
             label="도착 일시"
             type="datetime-local"
             value={toDateTimeLocalValue(c.tripDraft.stopAt)}
-            displayValue={formatDateMonthDay(c.tripDraft.stopAt) + ' ' + formatTimeHHMM(c.tripDraft.stopAt).replace(':', '시 ') + '분'}
+            displayValue={formatDateTimeKorean(c.tripDraft.stopAt)}
             rightIcon="chevron"
             onChange={(val) => {
               const iso = fromDateTimeLocalValue(val);
@@ -554,11 +564,12 @@ export function ScreenS56({ c }) {
 
         <GlassPanel>
           <SectionHeading icon={<CameraIcon size={17} />} title="도착 계기판" />
-          <p className="m-helper">정차 후 계기판 전체를 촬영하세요.</p>
+          <p className="m-helper">정차 후 누적 주행거리(ODO)가 보이게 촬영하거나 기존 사진을 선택하세요.</p>
           <button
             type="button"
             className="m-btn m-btn--secondary"
             onClick={() => fileRef.current?.click()}
+            disabled={c.busy}
           >
             기존 사진 업로드
           </button>
@@ -568,26 +579,40 @@ export function ScreenS56({ c }) {
     cta: {
       label: '카메라로 촬영',
       onClick: () => cameraRef.current?.click(),
+      disabled: c.busy,
     },
   };
 }
 
-// S17 운행 종료
+// S17 도착 확인 (목적지·도착 ODO·이상치 차단·접이식 주유 입력 포함)
 export function ScreenS17({ c }) {
   const cameraRef = useRef(null);
   const fileRef = useRef(null);
+  const receiptCameraRef = useRef(null);
+  const receiptFileRef = useRef(null);
+
   const car = c.activeVehicle;
+  const isCorporate = !car?.owner;
   const endPhoto = c.tripDraft.endPhoto;
   const parsedEnd = parseNonNegativeInt(c.finishOdoInput);
-  const startOdo = c.tripDraft.odo1 ?? 25086;
+  const startOdo = c.tripDraft.odo1 ?? 0;
   const firstAi = endPhoto?.first_odo;
   const distance = parsedEnd != null ? parsedEnd - startOdo : null;
   const aiDiff = firstAi != null && parsedEnd != null ? parsedEnd - firstAi : 0;
   const stopTime = formatTimeHHMM(c.tripDraft.stopAt);
+  const startMs = Date.parse(c.tripDraft.startAt);
+  const stopMs = Date.parse(c.tripDraft.stopAt);
+  const timeReversed = Number.isFinite(startMs) && Number.isFinite(stopMs) && stopMs < startMs;
+  const odoReversed = distance != null && distance < 0;
+  const lowConfidence =
+    Boolean(endPhoto?.low_confidence) ||
+    endPhoto?.reason === 'LOW_CONFIDENCE' ||
+    (endPhoto?.confidence != null && Number.isFinite(Number(endPhoto.confidence)) && Number(endPhoto.confidence) < 0.8);
   const samePhoto = Boolean(
-    c.tripDraft.startPhoto?.sha && endPhoto?.sha && c.tripDraft.startPhoto.sha === endPhoto.sha,
+    (c.tripDraft.startPhoto?.sha && endPhoto?.sha && c.tripDraft.startPhoto.sha === endPhoto.sha) ||
+      endPhoto?.duplicatePhoto,
   );
-  const needsAck = (distance === 0 || samePhoto) && (distance == null || distance >= 0);
+  const needsAck = (distance === 0 || samePhoto) && !odoReversed && !timeReversed;
 
   const onFileSelected = (e) => {
     const file = e.target.files?.[0];
@@ -595,10 +620,16 @@ export function ScreenS17({ c }) {
     if (file) c.uploadOdometerPhoto('end', file);
   };
 
+  const onReceiptSelected = (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (file) c.uploadFuelReceipt(file, true, { stayOnScreen: true });
+  };
+
   return {
     content: (
       <>
-        <PageTitle icon={<SendIcon size={24} />} title="운행 종료" />
+        <PageTitle icon={<SendIcon size={24} />} title="도착 확인" onBack={() => c.go('S56')} />
 
         <input
           ref={cameraRef}
@@ -617,9 +648,34 @@ export function ScreenS17({ c }) {
           aria-label="도착 사진 변경"
           onChange={onFileSelected}
         />
+        <input
+          ref={receiptCameraRef}
+          type="file"
+          accept="image/*"
+          capture="environment"
+          className="m-sr-only"
+          aria-label="주유 영수증 카메라 촬영"
+          onChange={onReceiptSelected}
+        />
+        <input
+          ref={receiptFileRef}
+          type="file"
+          accept="image/*"
+          className="m-sr-only"
+          aria-label="주유 영수증 기존 사진"
+          onChange={onReceiptSelected}
+        />
 
         <GlassPanel>
-          <VehicleCard vehicle={car} badge={car?.owner ? '개인차량' : '법인차량'} />
+          <VehicleCard vehicle={car} badge={isCorporate ? '법인차량' : '개인차량'} />
+          <InputField
+            id="s17-destination"
+            icon={<PinIcon size={16} />}
+            label="목적지"
+            value={c.tripDraft.destination}
+            onChange={c.updateRunningDestination}
+            placeholder="목적지 입력"
+          />
           <InputField
             id="s17-stop-at"
             icon={<CalendarIcon size={16} />}
@@ -628,6 +684,7 @@ export function ScreenS17({ c }) {
             value={toDateTimeLocalValue(c.tripDraft.stopAt)}
             displayValue={formatDateTimeKorean(c.tripDraft.stopAt)}
             rightIcon="chevron"
+            error={timeReversed ? '도착 시각이 출발 시각보다 빠릅니다.' : ''}
             onChange={(val) => {
               const iso = fromDateTimeLocalValue(val);
               if (iso) c.setTripDraft((prev) => ({ ...prev, stopAt: iso }));
@@ -637,8 +694,8 @@ export function ScreenS17({ c }) {
           <DashboardPreview
             imageUrl={endPhoto?.previewUrl}
             badgeLabel={`도착 ${stopTime}`}
-            odoValue={parsedEnd ?? 25214}
-            tripValue={distance != null && distance >= 0 ? `${distance}.0` : '128.0'}
+            odoValue={parsedEnd ?? startOdo}
+            tripValue={distance != null && distance >= 0 ? `${distance}.0` : '0.0'}
             timeText={stopTime}
             onZoom={() =>
               c.setZoomModal({
@@ -646,8 +703,8 @@ export function ScreenS17({ c }) {
                 imageUrl: endPhoto?.previewUrl,
                 fallbackNode: (
                   <DashboardClusterSvg
-                    odoValue={parsedEnd ?? 25214}
-                    tripValue={distance != null && distance >= 0 ? `${distance}.0` : '128.0'}
+                    odoValue={parsedEnd ?? startOdo}
+                    tripValue={distance != null && distance >= 0 ? `${distance}.0` : '0.0'}
                     timeText={stopTime}
                   />
                 ),
@@ -683,24 +740,40 @@ export function ScreenS17({ c }) {
           <InputField
             id="s17-end-odo"
             icon={<GaugeIcon size={16} />}
-            label="도착 누적거리 수정"
+            label="도착 누적거리 (확인·수정)"
             value={c.finishOdoInput}
             inputMode="numeric"
             suffix="km"
             formatCommas
+            error={odoReversed ? '도착 누적거리가 출발보다 작습니다.' : ''}
             onChange={c.setFinishOdoInput}
             placeholder="숫자만 입력"
           />
 
-          {aiDiff !== 0 && (
+          {lowConfidence && (
             <WarningBanner tone="warn">
-              최초 인식값보다 {formatNumber(Math.abs(aiDiff))} km {aiDiff < 0 ? '낮게' : '높게'} 수정했습니다.
+              AI 인식 신뢰도가 낮습니다
+              {endPhoto?.confidence != null ? ` (${Math.round(Number(endPhoto.confidence) * 100)}%)` : ''}. 계기판 숫자를 직접 확인해 주세요.
             </WarningBanner>
           )}
 
-          {distance != null && distance < 0 && (
+          {aiDiff !== 0 && !odoReversed && (
+            <WarningBanner tone="warn">
+              최초 인식값({formatKm(firstAi)})보다 {formatNumber(Math.abs(aiDiff))} km {aiDiff < 0 ? '낮게' : '높게'} 수정했습니다.
+            </WarningBanner>
+          )}
+
+          {odoReversed && (
             <WarningBanner tone="danger">
-              도착 누적거리가 출발보다 {formatNumber(Math.abs(distance))} km 작습니다.
+              도착 누적거리({formatKm(parsedEnd)})가 출발 누적거리({formatKm(startOdo)})보다{' '}
+              {formatNumber(Math.abs(distance))} km 작습니다. 숫자를 수정하거나 사진을 다시 촬영해 주세요.
+            </WarningBanner>
+          )}
+
+          {timeReversed && (
+            <WarningBanner tone="danger">
+              도착 시각({formatDateTimeCompact(c.tripDraft.stopAt)})이 출발 시각(
+              {formatDateTimeCompact(c.tripDraft.startAt)})보다 빠릅니다. 도착 일시를 수정해 주세요.
             </WarningBanner>
           )}
 
@@ -713,7 +786,7 @@ export function ScreenS17({ c }) {
               />
               <span>
                 {samePhoto
-                  ? '출발과 같은 사진이 등록됐습니다. 0 km 운행이 맞음을 확인합니다.'
+                  ? '동일하거나 중복된 계기판 사진이 감지되었습니다. 이상 없음을 확인하고 완료합니다.'
                   : '이동거리가 0 km입니다. 이상 없음을 확인하고 완료합니다.'}
               </span>
             </label>
@@ -721,27 +794,149 @@ export function ScreenS17({ c }) {
 
           <InfoRow
             icon={<GaugeIcon size={17} />}
-            label="이동거리"
+            label="자동 계산 주행거리"
             value={distance != null && distance >= 0 ? formatKm(distance) : '확인 필요'}
             highlight={distance != null && distance >= 0}
           />
+        </GlassPanel>
 
-          {!car?.owner && (
-            <InfoRow
+        {isCorporate && (
+          <GlassPanel className="m-panel--compact">
+            <SectionHeading
               icon={<FuelIcon size={17} />}
-              label="주유 내역"
-              value={
-                c.tripDraft.fuel
-                  ? `${c.tripDraft.fuel.liters} L · ${formatWon(c.tripDraft.fuel.amount)}`
-                  : '없음'
+              title="주유 여부"
+              right={
+                c.refueled ? <StatusPill tone="info">주유 입력</StatusPill> : <StatusPill tone="neutral">선택</StatusPill>
               }
             />
-          )}
+            <SegmentControl
+              ariaLabel="주유 여부 선택"
+              value={c.refueled ? 'yes' : 'no'}
+              options={[
+                { value: 'no', label: '주유 안 함' },
+                { value: 'yes', label: '주유했음' },
+              ]}
+              onChange={(val) => c.setRefueled(val === 'yes')}
+            />
+
+            {c.refueled && (
+              <div className="m-fuel-collapse">
+                <div className="m-btn-row">
+                  <button
+                    type="button"
+                    className="m-btn m-btn--secondary"
+                    disabled={c.busy}
+                    onClick={() => receiptCameraRef.current?.click()}
+                  >
+                    영수증 촬영
+                  </button>
+                  <button
+                    type="button"
+                    className="m-btn m-btn--secondary"
+                    disabled={c.busy}
+                    onClick={() => receiptFileRef.current?.click()}
+                  >
+                    기존 사진
+                  </button>
+                </div>
+
+                {c.fuelForm.partialReason && (
+                  <WarningBanner tone="warn">{c.fuelForm.partialReason}</WarningBanner>
+                )}
+
+                {(c.fuelForm.fileName || c.tripDraft.receiptPhoto) && (
+                  <InfoRow
+                    icon={<DocIcon size={16} />}
+                    label={c.fuelForm.fileName || c.tripDraft.receiptPhoto?.fileName || '주유영수증.jpg'}
+                    pill="영수증 첨부됨"
+                    pillTone="success"
+                    onClick={
+                      c.fuelForm.previewUrl || c.tripDraft.receiptPhoto?.previewUrl
+                        ? () =>
+                            c.setZoomModal({
+                              title: '주유 영수증 원본',
+                              imageUrl: c.fuelForm.previewUrl || c.tripDraft.receiptPhoto?.previewUrl,
+                            })
+                        : undefined
+                    }
+                  />
+                )}
+
+                <div className="m-field-grid">
+                  <InputField
+                    id="s17-fuel-liters"
+                    icon={<FuelIcon size={15} />}
+                    label="주유량 (L)"
+                    value={c.fuelForm.liters}
+                    inputMode="decimal"
+                    onChange={(val) => c.setFuelForm((prev) => ({ ...prev, liters: val }))}
+                    placeholder="예: 20.5"
+                  />
+                  <InputField
+                    id="s17-fuel-amount"
+                    icon={<DocIcon size={15} />}
+                    label="주유 비용 (원)"
+                    value={c.fuelForm.amount}
+                    inputMode="numeric"
+                    formatCommas
+                    onChange={(val) => c.setFuelForm((prev) => ({ ...prev, amount: val }))}
+                    placeholder="예: 35,000"
+                  />
+                </div>
+
+                <SegmentControl
+                  ariaLabel="주유 결제 카드"
+                  value={c.fuelForm.card || 'corporate'}
+                  options={[
+                    { value: 'corporate', label: '법인카드' },
+                    { value: 'personal', label: '개인카드' },
+                  ]}
+                  onChange={(val) => c.setFuelForm((prev) => ({ ...prev, card: val }))}
+                />
+              </div>
+            )}
+          </GlassPanel>
+        )}
+
+        <GlassPanel>
+          <SectionHeading icon={<DocIcon size={17} />} title="반납 시 차량 문제사항 (선택)" />
+          <div className="m-issue-chips" role="group" aria-label="자주 발생하는 문제사항 빠른 선택">
+            {['외관 스크래치', '타이어/공기압', '경고등 점등', '실내 오염', '기타 이상'].map((tag) => {
+              const cur = String(c.tripDraft.issueReport || '');
+              const active = cur.includes(tag);
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  className={`m-issue-chip ${active ? 'is-active' : ''}`}
+                  onClick={() => {
+                    c.setTripDraft((prev) => {
+                      const text = String(prev.issueReport || '').trim();
+                      if (text.includes(tag)) return prev;
+                      return { ...prev, issueReport: text ? `${text}, ${tag}` : tag };
+                    });
+                  }}
+                >
+                  {tag}
+                </button>
+              );
+            })}
+          </div>
+          <textarea
+            id="s17-issue-report"
+            className="m-textarea"
+            rows={3}
+            maxLength={1000}
+            value={c.tripDraft.issueReport || ''}
+            onChange={(e) => c.setTripDraft((prev) => ({ ...prev, issueReport: e.target.value }))}
+            placeholder="이상이 없으면 비워 두세요. 입력 시 관리자에게 자동 보고됩니다. (예: 우측 범퍼 스크래치, 경고등 점등)"
+          />
+          <p className="m-helper">입력한 문제사항은 운행 완료와 동시에 P&amp;C 관리자 페이지에 보고됩니다.</p>
         </GlassPanel>
       </>
     ),
     cta: {
-      label: '운행 완료',
+      label: '도착 완료',
       onClick: c.submitFinishTrip,
       disabled: c.busy,
     },
@@ -909,54 +1104,73 @@ export function ScreenS55({ c }) {
   };
 }
 
-// S52 법인차량 운행 완료
+// S52 운행 저장 완료
 export function ScreenS52({ c }) {
-  const car = c.activeVehicle;
-  const project = c.projectById(c.tripDraft.projectId);
-  const km = Math.max(0, (c.tripDraft.odo2 ?? 25214) - (c.tripDraft.odo1 ?? 25086));
-  const fuel = c.tripDraft.fuel;
+  const sourceTrip = c.completedTrip || c.tripDraft;
+  const car = c.vehicleById(sourceTrip.vehicle ?? sourceTrip.vehicleId) || c.activeVehicle;
+  const project = c.projectById(sourceTrip.project ?? sourceTrip.projectId);
+  const summary = buildCompletionSummary({ trip: sourceTrip, vehicle: car, project });
 
   return {
     content: (
       <>
-        <PageTitle icon={<CarIcon size={24} />} title="법인차량 운행 완료" />
+        <PageTitle icon={<CarIcon size={24} />} title="운행 완료" />
 
         <GlassPanel>
-          <VehicleCard vehicle={car} badge="법인차량" />
-          <InfoRow icon={<SendIcon size={17} />} label="운행 상태" pill="검토 대기" />
-          <InfoRow
-            icon={<ClockIcon size={17} />}
-            label="운행 시간"
-            value={`${formatTimeHHMM(c.tripDraft.startAt)} – ${formatTimeHHMM(c.tripDraft.stopAt)}`}
+          <SectionHeading
+            icon={<CarIcon size={17} />}
+            title="운행 기록 저장 완료"
+            right={
+              <StatusPill tone={summary.reviewStatus.tone}>{summary.reviewStatus.label}</StatusPill>
+            }
           />
+          <VehicleCard vehicle={car} badge={car?.owner ? '개인차량' : '법인차량'} />
+          <InfoRow icon={<ClockIcon size={17} />} label="출발 · 도착 시각" value={summary.timeRange} />
+          <InfoRow icon={<PinIcon size={17} />} label="목적지" value={summary.route} />
+          <InfoRow icon={<FolderIcon size={17} />} label="프로젝트" value={summary.projectName} />
+          <InfoRow icon={<GaugeIcon size={17} />} label="출발 · 도착 거리" value={summary.odoRange} />
+          <InfoRow icon={<GaugeIcon size={17} />} label="총 주행거리" value={summary.kmText} highlight />
           <InfoRow
-            icon={<SendIcon size={17} />}
-            label="운행 경로"
-            value={`${c.tripDraft.origin || '본사'} → ${c.tripDraft.destination || '판교'}`}
+            icon={<DocIcon size={17} />}
+            label="관리자 확인 상태"
+            pill={summary.reviewStatus.label}
+            pillTone={summary.reviewStatus.tone}
           />
-          <InfoRow icon={<FolderIcon size={17} />} label="프로젝트" value={project?.name || 'AX 설비 점검'} />
-          <InfoRow icon={<GaugeIcon size={17} />} label="운행거리" value={formatKm(km)} highlight />
         </GlassPanel>
 
-        <GlassPanel>
-          <SectionHeading icon={<FuelIcon size={17} />} title="주유 기록" />
-          {fuel ? (
-            <>
-              <InfoRow
-                icon={<FuelIcon size={17} />}
-                label="주유량 · 금액"
-                value={`${fuel.liters} L / ${formatWon(fuel.amount)}`}
-              />
-              <InfoRow
-                icon={<DocIcon size={17} />}
-                label="결제 수단"
-                value={fuel.card === 'personal' ? '개인카드' : '법인카드'}
-              />
-            </>
-          ) : (
-            <p className="m-helper">등록된 주유 내역이 없습니다.</p>
-          )}
-        </GlassPanel>
+        {summary.fuel && (
+          <GlassPanel className="m-panel--compact">
+            <SectionHeading icon={<FuelIcon size={17} />} title="주유 기록" />
+            <InfoRow
+              icon={<FuelIcon size={17} />}
+              label="주유량 · 금액"
+              value={`${summary.fuel.liters} L / ${formatWon(summary.fuel.amount)}`}
+            />
+            <InfoRow
+              icon={<DocIcon size={17} />}
+              label="결제 수단"
+              value={summary.fuel.card === 'personal' ? '개인카드' : '법인카드'}
+            />
+          </GlassPanel>
+        )}
+
+        {String(c.tripDraft.issueReport || c.completedTrip?.issue_report || '').trim() && (
+          <GlassPanel className="m-panel--compact">
+            <SectionHeading icon={<DocIcon size={17} />} title="반납 문제사항 보고" />
+            <InfoRow icon={<DocIcon size={17} />} label="보고 상태" pill="관리자 보고됨" pillTone="warn" />
+            <p className="m-helper" style={{ color: '#172943', marginTop: 6 }}>
+              {String(c.tripDraft.issueReport || c.completedTrip?.issue_report || '').trim()}
+            </p>
+          </GlassPanel>
+        )}
+
+        <button
+          type="button"
+          className="m-btn m-btn--secondary"
+          onClick={() => c.openTripDetail(sourceTrip)}
+        >
+          기록 상세
+        </button>
       </>
     ),
     cta: {

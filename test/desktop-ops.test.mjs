@@ -8,8 +8,10 @@ import {
   buildMaintenanceAlerts,
   maintenanceProgress,
   maintenanceNoticeText,
+  mergeOverviewMaintenance,
   previewMaintenance,
   validateMaintenanceForm,
+  vehicleCurrentOdo,
 } from '../web/src/desktop/screens/ops/maintenance.mjs';
 import {
   filterTripsForStats,
@@ -182,4 +184,56 @@ test('통계: 차량 필터·비교 집계·카드 합계 일치 및 영수증 �
   assert.ok(receipt);
   const blob = await admin.get(`/photos/${receipt.id}`);
   assert.ok(blob instanceof Blob);
+});
+
+test('U2: 라이브 서버의 enriched maintenance 응답(currentOdo 포함)과 Mock 응답 모두 호환', () => {
+  const vehicles = [{ id: 1, plate: '12가 3456', model: '카니발', owner: null }];
+  const enrichedRecords = [
+    {
+      id: 10,
+      vehicle: 1,
+      date: '2026-08-01',
+      item: '엔진오일',
+      odo: 16000,
+      interval: 10000,
+      notice: 1000,
+      cost: 85000,
+      currentOdo: 25500,
+      nextThresholdOdo: 26000,
+      remainingKm: 500,
+      status: 'due_soon',
+    },
+  ];
+  // 최근 2개월 운행이 비어 있어도 서버의 currentOdo로 정확히 임박 상태를 계산한다
+  assert.equal(vehicleCurrentOdo(enrichedRecords, [], 1), 25500);
+  const alerts = buildMaintenanceAlerts(enrichedRecords, [], vehicles);
+  assert.equal(alerts[0].currentOdo, 25500);
+  assert.equal(alerts[0].remaining, 500);
+  assert.equal(alerts[0].label, '교환 임박');
+
+  // origin/main /maintenance?format=overview 응답의 초기 규칙 및 current_odo 병합
+  const overview = {
+    vehicles: [
+      {
+        vehicle_id: 1,
+        current_odo: 9200,
+        statuses: [
+          {
+            item_label: '엔진오일',
+            interval_km: 10000,
+            alert_before_km: 1000,
+            current_odo: 9200,
+            last_service_odo: null,
+            next_due_odo: 10000,
+          },
+        ],
+      },
+    ],
+  };
+  const merged = mergeOverviewMaintenance([], overview);
+  assert.equal(merged.length, 1);
+  assert.equal(vehicleCurrentOdo(merged, [], 1), 9200);
+  const ovAlerts = buildMaintenanceAlerts(merged, [], vehicles);
+  assert.equal(ovAlerts[0].remaining, 800);
+  assert.equal(ovAlerts[0].label, '교환 임박');
 });

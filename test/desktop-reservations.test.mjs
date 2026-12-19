@@ -11,6 +11,7 @@ import {
   formatRangeKst,
   personalVehicles,
   reservationStatus,
+  resolveServerConflict,
   shiftDay,
   slotReservation,
   toFormParts,
@@ -159,29 +160,29 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
   // 2. S28 사원(데모A) 그 차량 예약 (09:00~11:00)
   const first = await staff.post('/reservations', {
     vehicle: carId,
-    start: '2026-12-19T09:00:00+09:00',
-    stop: '2026-12-19T11:00:00+09:00',
+    start: '2026-12-20T09:00:00+09:00',
+    stop: '2026-12-20T11:00:00+09:00',
     project: 1,
     destination: '판교',
   });
   assert.ok(first.id);
 
-  // 3. 같은 시간 다른 예약 시도 -> 409 SLOT_TAKEN -> 대안(nearestSlot) 한 번으로 성공
+  // 3. 같은 시간 다른 예약 시도 -> 409 DRIVER_BUSY -> 대안(nearestSlot) 한 번으로 성공
   const clashBody = {
     vehicle: carId,
-    start: '2026-12-19T09:00:00+09:00',
-    stop: '2026-12-19T11:00:00+09:00',
+    start: '2026-12-20T09:00:00+09:00',
+    stop: '2026-12-20T11:00:00+09:00',
     project: 2,
     destination: '수원',
   };
-  await assert.rejects(staff.post('/reservations', clashBody), { status: 409, detail: 'SLOT_TAKEN' });
+  await assert.rejects(staff.post('/reservations', clashBody), { status: 409, detail: 'DRIVER_BUSY' });
   const list1 = await staff.get('/reservations');
   const alt = computeConflictInfo(list1, corporateVehicles(vehicles), {
     vehicleId: carId,
     startIso: clashBody.start,
     stopIso: clashBody.stop,
   });
-  assert.equal(alt.nearestSlot.start, '2026-12-19T11:00:00+09:00');
+  assert.equal(alt.nearestSlot.start, '2026-12-20T11:00:00+09:00');
   const second = await staff.post('/reservations', {
     ...clashBody,
     start: alt.nearestSlot.start,
@@ -193,10 +194,10 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
   await assert.rejects(
     staff.put(`/reservations/${second.id}`, {
       ...clashBody,
-      start: '2026-12-19T10:00:00+09:00',
-      stop: '2026-12-19T12:00:00+09:00',
+      start: '2026-12-20T10:00:00+09:00',
+      stop: '2026-12-20T12:00:00+09:00',
     }),
-    { status: 409, detail: 'SLOT_TAKEN' },
+    { status: 409, detail: 'DRIVER_BUSY' },
   );
 
   // 5. S30 내 예약 취소
@@ -226,4 +227,101 @@ test('완료 증거 전체 흐름: 차량 등록·수정 → 예약·충돌·대
 
   // 8. S38 예약 있는 차량(carId, first 예약 활성) 삭제 -> 409 BUSY
   await assert.rejects(admin.remove(`/vehicles/${carId}`), { status: 409, detail: 'BUSY' });
+});
+
+test('U2: 서버 409 alternativeSlot / alternativeVehicles 우선 반영 및 미제공 시 클라이언트 폴백', async () => {
+  const s = createMockServer();
+  const corp = corporateVehicles(s.db.vehicles);
+  const userMap = new Map(s.db.users.map((u) => [u.id, u]));
+
+  // 1) 서버가 alternativeSlot과 alternativeVehicles를 함께 내려준 경우: 서버 값을 우선 사용
+  const serverErr = {
+    status: 409,
+    detail: 'SLOT_TAKEN',
+    conflict: {
+      id: 2,
+      vehicle: 1,
+      driver: 4,
+      driverName: '데모D',
+      start: '2026-12-19T12:00:00+09:00',
+      stop: '2026-12-19T14:00:00+09:00',
+    },
+    alternativeSlot: {
+      start: '2026-12-19T14:30:00+09:00',
+      stop: '2026-12-19T16:30:00+09:00',
+      startHour: '14:30',
+      stopHour: '16:30',
+      label: '14:30 – 16:30',
+    },
+    alternativeVehicles: [{ id: 3, plate: '56다 1234', model: '쏘나타' }],
+  };
+  const resolved = resolveServerConflict(serverErr, s.db.reservations, corp, {
+    vehicleId: 1,
+    startIso: '2026-12-19T11:00:00+09:00',
+    stopIso: '2026-12-19T13:00:00+09:00',
+  });
+  assert.equal(resolved.fromServer, true);
+  assert.deepEqual(resolved.nearestSlot, {
+    start: '2026-12-19T14:30:00+09:00',
+    stop: '2026-12-19T16:30:00+09:00',
+  });
+  assert.deepEqual(resolved.altVehicles.map((v) => v.id), [3]);
+
+  // 2) 서버가 대안 필드를 생략한 경우: 클라이언트 계산으로 폴백
+  const fallback = resolveServerConflict({ status: 409, detail: 'SLOT_TAKEN' }, s.db.reservations, corp, {
+    vehicleId: 1,
+    startIso: '2026-12-19T11:00:00+09:00',
+    stopIso: '2026-12-19T13:00:00+09:00',
+  });
+  assert.equal(fallback.nearestSlot.start, '2026-12-19T14:00:00+09:00');
+  assert.equal(fallback.nearestSlot.stop, '2026-12-19T16:00:00+09:00');
+  assert.ok(fallback.altVehicles.some((v) => v.id === 3));
+
+  // 3) Mock 서버의 409 응답도 conflict / alternativeSlot / alternativeVehicles를 포함 (다른 직원 시도 -> SLOT_TAKEN)
+  let caught = null;
+  try {
+    await s.client(2).post('/reservations', {
+      vehicle: 1,
+      start: '2026-12-19T11:00:00+09:00',
+      stop: '2026-12-19T13:00:00+09:00',
+      project: 1,
+      destination: '판교',
+    });
+  } catch (e) {
+    caught = e;
+  }
+  assert.equal(caught?.status, 409);
+  assert.equal(caught?.detail, 'SLOT_TAKEN');
+  assert.ok(caught?.alternativeSlot?.start);
+  assert.ok(Array.isArray(caught?.alternativeVehicles));
+  assert.match(formatConflictMessage([caught.conflict], userMap, '2026-12-19T11:00:00+09:00'), /겹칩니다/);
+
+  // 4) origin/main api.js의 err.data 래핑 및 driver_name(snake_case) 응답 호환
+  const wrappedErr = {
+    status: 409,
+    detail: 'SLOT_TAKEN',
+    data: {
+      conflict: {
+        id: 2,
+        vehicle: 1,
+        driver: 99,
+        driver_name: '데모D',
+        start: '2026-12-19T12:00:00+09:00',
+        stop: '2026-12-19T14:00:00+09:00',
+      },
+      alternativeSlot: {
+        start: '2026-12-19T15:00:00+09:00',
+        stop: '2026-12-19T17:00:00+09:00',
+      },
+      alternativeVehicles: [{ id: 3, plate: '56다 1234', model: '쏘나타' }],
+    },
+  };
+  const wrappedResolved = resolveServerConflict(wrappedErr, [], corp, {
+    vehicleId: 1,
+    startIso: '2026-12-19T11:00:00+09:00',
+    stopIso: '2026-12-19T13:00:00+09:00',
+  });
+  assert.equal(wrappedResolved.nearestSlot.start, '2026-12-19T15:00:00+09:00');
+  assert.deepEqual(wrappedResolved.altVehicles.map((v) => v.id), [3]);
+  assert.match(formatConflictMessage(wrappedResolved.conflicts, new Map(), '2026-12-19T11:00:00+09:00'), /데모D/);
 });

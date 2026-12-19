@@ -12,7 +12,7 @@ const WEEKDAYS_KO = ['일', '월', '화', '수', '목', '금', '토'];
 
 function weekdayKo(dateStr) {
   if (!dateStr) return '';
-  const d = new Date(`${dateStr}T00:00:00+09:00`);
+  const d = new Date(`${dateStr}T00:00:00Z`);
   return Number.isFinite(d.getTime()) ? WEEKDAYS_KO[d.getUTCDay()] : '';
 }
 

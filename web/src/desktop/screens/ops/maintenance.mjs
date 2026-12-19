@@ -29,12 +29,73 @@ export function latestMaintenanceByVehicleItem(records) {
   return [...map.values()];
 }
 
+// 서버 /maintenance?format=overview 응답에서 차량별 current_odo 및 이력 없는 초기 규칙을 보강
+export function mergeOverviewMaintenance(records, overview) {
+  const base = Array.isArray(records) ? records.map((r) => ({ ...r })) : [];
+  if (!overview || !Array.isArray(overview.vehicles)) return base;
+
+  const odoByVehicle = new Map();
+  const seenKeys = new Set(base.map((r) => `${r.vehicle}::${r.item}`));
+  for (const v of overview.vehicles) {
+    const vid = Number(v.vehicle_id);
+    if (Number.isFinite(vid) && v.current_odo != null) {
+      odoByVehicle.set(vid, Number(v.current_odo));
+    }
+  }
+  for (const r of base) {
+    const ovOdo = odoByVehicle.get(Number(r.vehicle));
+    if (ovOdo != null && (r.currentOdo == null || ovOdo > Number(r.currentOdo))) {
+      r.currentOdo = ovOdo;
+    }
+  }
+  let syntheticId = -1;
+  for (const v of overview.vehicles) {
+    const vid = Number(v.vehicle_id);
+    for (const st of v.statuses || []) {
+      const item = st.item_label || st.item_type;
+      const key = `${vid}::${item}`;
+      if (!item || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      const curOdo = Number(st.current_odo ?? v.current_odo ?? 0);
+      const interval = Number(st.interval_km ?? 10000);
+      const notice = Number(st.alert_before_km ?? 1000);
+      const lastOdo = st.last_service_odo != null ? Number(st.last_service_odo) : Math.max(0, Number(st.next_due_odo ?? interval) - interval);
+      base.push({
+        id: syntheticId--,
+        vehicle: vid,
+        date: st.last_service_date || '',
+        item,
+        odo: lastOdo,
+        interval,
+        notice,
+        cost: 0,
+        currentOdo: curOdo,
+        syntheticRule: true,
+      });
+    }
+  }
+  return base;
+}
+
+// 차량 현재 누적거리: 운행 목록의 최대 도착 km와 서버가 내려준 currentOdo 중 큰 값 사용
+export function vehicleCurrentOdo(records, trips, vehicleId) {
+  let maxOdo = currentOdo(trips || [], vehicleId);
+  for (const r of records || []) {
+    const odoVal = r.currentOdo ?? r.current_odo;
+    if (r.vehicle === vehicleId && odoVal != null) {
+      const n = Number(odoVal);
+      if (Number.isFinite(n) && n > maxOdo) maxOdo = n;
+    }
+  }
+  return maxOdo;
+}
+
 // 차량별 최신 정비 상태 목록 (교환 필요 → 교환 임박 → 정상 순, 같은 등급은 잔여 거리 오름차순)
 export function buildMaintenanceAlerts(records, trips, vehicles) {
   const vehicleMap = vehicles instanceof Map ? vehicles : new Map(vehicles.map((v) => [v.id, v]));
   const odoCache = new Map();
   const odoOf = (vehicleId) => {
-    if (!odoCache.has(vehicleId)) odoCache.set(vehicleId, currentOdo(trips, vehicleId));
+    if (!odoCache.has(vehicleId)) odoCache.set(vehicleId, vehicleCurrentOdo(records, trips, vehicleId));
     return odoCache.get(vehicleId);
   };
 

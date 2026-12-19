@@ -1812,7 +1812,9 @@ export function createFinanceAgentService({
 
     // If no tools ran or provider is manual/unconfigured, return deterministic template directly
     // 운영 도우미는 사내(로컬) LLM만 사용: AI_PROVIDER=auto라도 Gemini·OpenAI로 넘어가지 않는다.
-    const effectiveOverride = { provider: 'local', ...(callOptions.configOverride || configOverride) };
+    const baseOverride = callOptions.configOverride || configOverride;
+    // manual/mock(LLM 끔)만 그대로 두고, 그 밖의 공급자는 모두 사내 LLM으로 고정
+    const effectiveOverride = { ...baseOverride, provider: ['manual', 'mock'].includes(baseOverride.provider) ? baseOverride.provider : 'local' };
     const cfg = getOcrConfig(effectiveOverride);
     const canPolish =
       toolCalls.length > 0 &&

@@ -4,11 +4,12 @@ import {
   useDesktop, useAsync, PageHead, Panel, Button, Badge, Segmented,
   Field, Input, Select, DataTable, Pager, Notice, ConfirmModal, AsyncView,
 } from '../ui.jsx';
-import { FLAG_LABEL, REVIEW, errorText, flagsOf, isPersonalTrip, paginate } from '../lib/model.mjs';
+import { FLAG_LABEL, REVIEW, errorText, flagTone, flagsOf, isPersonalTrip, paginate } from '../lib/model.mjs';
 import { fmtDate, km, monthsBetween, todayKst } from '../lib/format.mjs';
 import {
   buildTripsQuery, bulkConfirmableTrips, defaultTripFilter,
   filterAndSortTrips, loadTripFilter, mergeUniqueTrips, routeText, saveTripFilter,
+  summarizeAdminTrips,
 } from './trips/logic.mjs';
 
 const KIND_OPTIONS = [
@@ -24,9 +25,13 @@ const REVIEW_OPTIONS = [
   ['checked', '확인'],
 ];
 
-function flagTone(flag) {
-  return flag === 'SAME_PHOTO' || flag === 'ZERO' ? 'danger' : 'warning';
-}
+const BATCH_SKIP_LABEL = {
+  HAS_FLAGS: '경고 플래그 있음',
+  NOT_PENDING: '미확인 아님',
+  ALREADY_CHECKED: '이미 확인됨',
+  NOT_DONE: '운행 미완료',
+  NOT_FOUND: '대상 없음',
+};
 
 export default function AdminTrips() {
   const { api, go, toast, users, vehicles, userMap, vehicleMap } = useDesktop();
@@ -67,6 +72,7 @@ export default function AdminTrips() {
 
   const paged = useMemo(() => paginate(filtered, applied.page, 20), [filtered, applied.page]);
   const confirmable = useMemo(() => bulkConfirmableTrips(filtered), [filtered]);
+  const summaryCounts = useMemo(() => summarizeAdminTrips(filtered), [filtered]);
   const topPriorityRow = paged.rows[0] || null;
 
   const vehicleOptions = useMemo(() => {
@@ -119,20 +125,37 @@ export default function AdminTrips() {
   async function runBulkConfirm() {
     if (!confirmable.length || bulkBusy) return;
     setBulkBusy(true);
+    const ids = confirmable.map((t) => t.id);
     let succeeded = 0;
     const skipped = [];
-    for (const t of confirmable) {
-      try {
-        await api.patch(`/trips/${t.id}/review`, {
-          version: t.version,
-          review: 'checked',
-          reason: '일괄 확인',
-        });
-        succeeded += 1;
-      } catch (err) {
-        skipped.push(errorText(err));
+
+    try {
+      const res = await api.post('/reviews/batch', { tripIds: ids, ids, reason: '일괄 확인' });
+      succeeded = Array.isArray(res?.confirmed) ? res.confirmed.length : 0;
+      for (const item of res?.skipped || []) {
+        skipped.push(BATCH_SKIP_LABEL[item?.reason] || item?.reason || '건너뜀');
+      }
+    } catch (err) {
+      if (err?.status === 404) {
+        for (const t of confirmable) {
+          try {
+            await api.patch(`/trips/${t.id}/review`, {
+              version: t.version,
+              review: 'checked',
+              reason: '일괄 확인',
+            });
+            succeeded += 1;
+          } catch (patchErr) {
+            skipped.push(errorText(patchErr));
+          }
+        }
+      } else {
+        setBulkBusy(false);
+        toast(errorText(err), 'danger');
+        return;
       }
     }
+
     setBulkBusy(false);
     setBulkOpen(false);
     setQuerySeq((s) => s + 1);
@@ -186,14 +209,25 @@ export default function AdminTrips() {
     {
       key: 'flags',
       label: '검증 사유',
-      width: 136,
+      width: 168,
       render: (r) => {
         const list = flagsOf(r);
-        if (!list.length) return <span className="dk-muted">없음</span>;
+        const issueText = String(r.issue_report || '').trim();
+        if (!list.length && !issueText) return <span className="dk-muted">없음</span>;
         return (
-          <span className="dk-badges">
-            {list.map((f) => <Badge key={f} tone={flagTone(f)}>{FLAG_LABEL[f] || f}</Badge>)}
-          </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className="dk-badges">
+              {list.map((f) => <Badge key={f} tone={flagTone(f)}>{FLAG_LABEL[f] || f}</Badge>)}
+            </span>
+            {issueText && (
+              <span
+                title={issueText}
+                style={{ fontSize: 12, color: '#B42318', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', maxWidth: 160 }}
+              >
+                {issueText}
+              </span>
+            )}
+          </div>
         );
       },
     },
@@ -296,29 +330,56 @@ export default function AdminTrips() {
         )}
       >
         <AsyncView state={tripsState}>
-          {() => (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-              <DataTable
-                columns={columns}
-                rows={paged.rows}
-                selectedKey={topPriorityRow && topPriorityRow.review !== 'checked' ? topPriorityRow.id : undefined}
-                onRowClick={(r) => go('adm-trip', { id: r.id })}
-                emptyText="조건에 맞는 운행기록이 없습니다"
-              />
-              <Pager page={paged.page} pages={paged.pages} onChange={onPageChange} />
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
-                <Button onClick={() => go('adm-logbook')}>법인 운행기록부</Button>
-                <Button onClick={() => go('adm-settlement')}>개인 경비 정산서</Button>
-                <Button
-                  variant="primary"
-                  disabled={!topPriorityRow}
-                  onClick={() => topPriorityRow && go('adm-trip', { id: topPriorityRow.id })}
-                >
-                  선택 기록 검토
-                </Button>
+          {() => {
+            const reportedPending = filtered.filter((t) => String(t.issue_report || '').trim() && t.review !== 'checked');
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+                <div className="dk-actions" style={{ gap: 8 }}>
+                  <Badge tone={summaryCounts.attentionCount > 0 ? 'danger' : 'neutral'}>
+                    확인 필요 {summaryCounts.attentionCount}건
+                  </Badge>
+                  <Badge tone={summaryCounts.confirmableCount > 0 ? 'info' : 'neutral'}>
+                    검토 완료 가능 {summaryCounts.confirmableCount}건
+                  </Badge>
+                  <Badge tone="success">
+                    확인 완료 {summaryCounts.checkedCount}건
+                  </Badge>
+                </div>
+                {reportedPending.length > 0 && (
+                  <Notice tone="danger">
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
+                      <span>
+                        반납 시 차량 문제사항이 보고된 미확인 운행이 <strong>{reportedPending.length}건</strong> 있습니다.
+                        ({String(reportedPending[0].issue_report).slice(0, 60)})
+                      </span>
+                      <Button onClick={() => go('adm-trip', { id: reportedPending[0].id })}>
+                        문제 보고 확인
+                      </Button>
+                    </div>
+                  </Notice>
+                )}
+                <DataTable
+                  columns={columns}
+                  rows={paged.rows}
+                  selectedKey={topPriorityRow && topPriorityRow.review !== 'checked' ? topPriorityRow.id : undefined}
+                  onRowClick={(r) => go('adm-trip', { id: r.id })}
+                  emptyText="조건에 맞는 운행기록이 없습니다"
+                />
+                <Pager page={paged.page} pages={paged.pages} onChange={onPageChange} />
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 12 }}>
+                  <Button onClick={() => go('adm-logbook')}>법인 운행기록부</Button>
+                  <Button onClick={() => go('adm-settlement')}>개인 경비 정산서</Button>
+                  <Button
+                    variant="primary"
+                    disabled={!topPriorityRow}
+                    onClick={() => topPriorityRow && go('adm-trip', { id: topPriorityRow.id })}
+                  >
+                    선택 기록 검토
+                  </Button>
+                </div>
               </div>
-            </div>
-          )}
+            );
+          }}
         </AsyncView>
       </Panel>
 
